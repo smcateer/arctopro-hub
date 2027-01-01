@@ -144,6 +144,58 @@ class ProtocolTests(unittest.TestCase):
                 lambda deadline: next(reports), lambda kind, **fields: None,
                 lambda: self.fail("Unexpected recovery"), swap_m3_m7=True), 0)
 
+    def test_standard_button_mapping_targets_four_distinct_bits(self):
+        normal = em06.assignment_table()
+        standard = em06.setup_records(normal, standard_buttons=True)
+        self.assertEqual({a for a in normal if normal[a] != standard[a]}, {0x68, 0x80, 0x74})
+        self.assertEqual({key: button for key, _, button in em06.button_map(standard_buttons=True)},
+                         {"M0": 4, "M1": 5, "M2": 4, "M3": 5, "M4": 2,
+                          "M5": 3, "M6": 1, "M7": 2})
+        self.assertEqual(em06.chord_pairs(standard_buttons=True),
+                         em06.chord_pairs(both_orders=True, conflicts=True))
+        masks = {("M0", "M3"): 0x18, ("M0", "M7"): 0x0a,
+                 ("M3", "M5"): 0x14, ("M5", "M7"): 0x06}
+        for (a, b), mask in masks.items():
+            self.assertEqual(em06.chord_steps(a, b, standard_buttons=True)[1][1], mask)
+            self.assertEqual(em06.chord_steps(b, a, standard_buttons=True)[1][1], mask)
+        with self.assertRaises(ValueError):
+            em06.chord_steps("M0", "M2", standard_buttons=True)
+        with self.assertRaises(ValueError):
+            em06.button_map(True, True)
+        with self.assertRaises(em06.ProtocolError):
+            em06.setup_records(em06.assignment_table(True), standard_buttons=True)
+        transport = FakeTransport()
+        device = em06.EM06(transport)
+        with contextlib.redirect_stdout(io.StringIO()):
+            em06.apply(device, normal, 2)
+            transport.writes.clear()
+            em06.apply(device, standard, 2)
+            self.assertEqual(em06.snapshot(device)[2], standard)
+            self.assertEqual({a for _, a, _ in transport.writes}, {0x68, 0x80, 0x74})
+            self.assertEqual(len(transport.writes), 3)
+            transport.writes.clear()
+            em06.apply(device, normal, 2)
+        self.assertEqual(em06.snapshot(device)[2], normal)
+        self.assertEqual(len(transport.writes), 3)
+
+    def test_usb_mouse_interface_selects_mouse_not_keyboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, desc in [("hidraw3", bytes.fromhex("05 01 09 06 a1 01")),
+                               ("hidraw5", em06.MOUSE_COLLECTION + em06.CONFIG_COLLECTION),
+                               ("hidraw6", em06.MOUSE_COLLECTION)]:
+                directory = root / name / "device"
+                directory.mkdir(parents=True)
+                hid_id = em06.BT_ID if name == "hidraw6" else em06.USB_ID
+                (directory / "uevent").write_text(f"HID_ID={hid_id}\n")
+                (directory / "report_descriptor").write_bytes(desc)
+            def fake_path(path):
+                return root if path == "/sys/class/hidraw" else Path(path)
+            with patch.object(em06, "Path", side_effect=fake_path):
+                self.assertEqual(em06.input_device(usb=True), Path("/dev/hidraw5"))
+                self.assertEqual(em06.input_device(), Path("/dev/hidraw6"))
+                self.assertEqual(em06.unique_device(em06.USB_ID, configuration=True), Path("/dev/hidraw5"))
+
     def test_chord_pair_generation_and_masks(self):
         self.assertEqual(len(em06.chord_pairs()), 28)
         self.assertEqual(len(em06.chord_pairs(both_orders=True)), 56)
