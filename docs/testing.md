@@ -46,8 +46,8 @@ The M0/M3 failures suggest a conflict in both press orders, assuming both switch
 
 | Failed pair | First press | Expected combined mask | Next observed mask |
 | --- | --- | --- | --- |
-| M0 (DPI), M3 (drag-scroll) | 0x20 | 0x60 | 0x40 |
-| M5 (middle), M7 (side) | 0x04 | 0x84 | 0x80 |
+| M0, M3 | 0x20 | 0x60 | 0x40 |
+| M5, M7 | 0x04 | 0x84 | 0x80 |
 
 All other pairs passed in the tested order. These observations also verify that the retry/continuation procedure runs to completion on hardware.
 
@@ -86,6 +86,12 @@ The swapped mapping was subsequently tested on hardware (2027-01-01). Four direc
 The results match the physical-switch hypothesis in all eight trials. In particular, both HID combinations that failed in the normal mapping (0x60 and 0x84) passed after the swap, and both combinations that previously passed (0xA0 and 0x44) now failed. The limitation follows the physical switches in these tests; whether it originates in electrical scanning or in firmware logic keyed to physical inputs remains unknown. This does not establish rollover of three or more simultaneous buttons, or exhaustively test alternative mappings.
 
 To revert, reconnect via USB and run ordinary `setup` on the same profile (or use the pre-swap backup). The swap and focused verifier were hardware-tested; restoration has been simulator-tested but hardware restoration is not yet confirmed.
+
+### Assignment-history control
+
+After the swap experiment, the operator restored defaults through Hub and assigned all eight keys to B1 (left click). CLI inspection confirmed the identical record `01 01 00 53` at each of the eight addresses on Hub profile 3 (device ID 2). This establishes a common starting assignment state for another experiment; it does not prove that any other profile data or internal state has been cleared.
+
+Reapply the normal mapping with `sudo python3 em06-config.py setup` on Hub profile 3, then reconnect via Bluetooth and verify the individual mappings. Run `sudo python3 em06-config.py verify-chords --conflicts --both-orders` to repeat the eight targeted chord trials. If the same conflicts persist, the prior per-button assignments are less likely to explain the observed limitation. Testing chords while all eight keys emit B1 cannot distinguish simultaneously held switches using their HID masks.
 
 Additional manual experiments:
 
