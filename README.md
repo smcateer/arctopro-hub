@@ -6,7 +6,7 @@ The EM06's firmware can transmit eight independent mouse-button bits over Blueto
 
 The original motivation is to use the EM06 as an input device for a [Halcyon Kyria dongle](https://github.com/smcateer/zmk-halcyon-config), with button behaviours resolved by the keyboard's firmware rather than by the trackball's keyboard shortcuts or macros.
 
-**Experimental:** individual HID buttons 6–8 have been verified on an EM06 over Bluetooth. The native Linux configuration tool and the complete physical-button mapping still need a hardware test. Keep a second pointer available and use a spare profile. This project is independent of ProtoArc.
+**Experimental:** the native Linux configuration tool has now been tested on an EM06, with all eight writes verified by readback and all eight physical press/release mappings verified over Bluetooth. Simultaneous holds and native profile switching remain to be hardware-tested. Keep a second pointer available and use a spare profile for experiments. This project is independent of ProtoArc.
 
 ## Requirements
 
@@ -57,9 +57,9 @@ Physical buttons are labelled M0–M7 in order around the trackball, starting wi
 | M6 | Left | `0x0060` | 1 | `0x01` |
 | M7 | Side | `0x0074` | 8 | `0x80` |
 
-**The physical-address associations are inferred, especially M1/M7.** The verification step is intended to establish them on the actual hardware.
+All eight physical-address assignments in this table passed the hardware verification on the tested EM06. Run the verification step on your device, particularly if its firmware or hardware revision differs.
 
-A normal OS can still use the trackball for movement, left/right/middle click, back and forward (subject to physical-address verification). The former DPI, drag-scroll and side functions instead transmit buttons 6–8, which a standard HID parser may ignore. The Kyria dongle can interpret these bits independently once its decoder is updated.
+A normal OS can still use the trackball for movement, left/right/middle click, back and forward (assuming the same physical mapping). The former DPI, drag-scroll and side functions instead transmit buttons 6–8, which a standard HID parser may ignore. The Kyria dongle can interpret these bits independently once its decoder is updated.
 
 ## Verify over Bluetooth
 
@@ -70,6 +70,22 @@ sudo python3 em06-config.py verify
 ```
 
 Follow the prompts to press and release M0 through M7, one at a time. The script reads the raw HID reports, compares each press with the expected bitmask and checks for release. A PASS here means the physical address mapping and raw transmission agree for that button. It does not by itself establish that multiple simultaneous holds work independently.
+
+Check all 28 distinct button pairs:
+
+```sh
+sudo python3 em06-config.py verify-chords
+```
+
+Follow each prompt while keeping the specified button held. The verifier checks the individual press, combined mask, individual release and final release. It stops on the first unexpected transition or timeout and writes a JSONL log to `./logs/`.
+
+For a specific pair or both press orders:
+
+```sh
+sudo python3 em06-config.py verify-chords --pair M0 M7 --both-orders
+```
+
+The chord verifier is new and has not yet been run on the physical device.
 
 ## Restore
 
@@ -92,6 +108,7 @@ If a write fails, the script stops and reports its recovery command. Some earlie
 | `inspect` | Read the active profile and display the candidate button records. |
 | `setup` | Select a profile, confirm, back up and configure M0–M7. |
 | `verify` | Read Bluetooth input reports and check the physical button mapping. |
+| `verify-chords` | Check simultaneous holds and independent releases for all 28 pairs; logs JSONL. |
 | `restore <backup>` | Restore the eight records from a backup. |
 | `--debug inspect` | Include hexadecimal configuration request/response packets. |
 | `--help` | List available commands. |
@@ -115,7 +132,7 @@ Run the hardware-independent tests:
 python3 -m unittest discover -s tests -v
 ```
 
-The simulator covers packet encoding, profile isolation, configuration, backup, restoration and a dropped write acknowledgement. It does not establish the actual Linux USB transport or multi-button behaviour.
+The simulator covers packet encoding, profile isolation, configuration, backup, restoration, dropped write acknowledgements and chord transition validation. The Linux USB configuration and individual Bluetooth input tests also passed on real hardware; simultaneous button behaviour is the next experiment.
 
 ## Scope
 
