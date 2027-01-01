@@ -6,7 +6,7 @@ The EM06's firmware can transmit eight distinct mouse-button bits over Bluetooth
 
 The original motivation is to use the EM06 as an input device for a [Halcyon Kyria dongle](https://github.com/smcateer/zmk-halcyon-config), with button behaviours resolved by the keyboard's firmware rather than by the trackball's keyboard shortcuts or macros.
 
-**Experimental:** the native Linux configuration tool has now been tested on an EM06, with all eight writes verified by readback and all eight physical press/release mappings verified over Bluetooth. Initial simultaneous-hold testing has found both passing pairs and a conflicting pair; see the testing notes. Native profile switching remains to be hardware-tested. Keep a second pointer available and use a spare profile for experiments. This project is independent of ProtoArc.
+**Experimental:** the native Linux configuration tool has now been tested on an EM06, with all eight writes verified by readback and all eight physical press/release mappings verified over Bluetooth. All 28 distinct button pairs have been tested in one press order; 26 passed and two failed. See the testing notes. Native profile switching remains to be hardware-tested. Keep a second pointer available and use a spare profile for experiments. This project is independent of ProtoArc.
 
 ## Requirements
 
@@ -85,7 +85,7 @@ For a specific pair or both press orders:
 sudo python3 em06-config.py verify-chords --pair M0 M7 --both-orders
 ```
 
-Initial hardware tests passed M0+M1, M0+M2 and M0+M7. M0+M3 failed in both press orders: the first button's bit disappeared when the second was pressed. Full pair coverage is still pending.
+A complete hardware run passed 26 of 28 distinct pairs (including M0+M7 after retry). M0+M3 and M5+M7 failed: the first button's bit disappeared when the second was pressed. Earlier testing also observed the M0+M3 failure in reverse press order. Other reverse press orders remain untested.
 
 ## Restore
 
@@ -132,7 +132,7 @@ Run the hardware-independent tests:
 python3 -m unittest discover -s tests -v
 ```
 
-The simulator covers packet encoding, profile isolation, configuration, backup, restoration, dropped write acknowledgements and chord transition validation. The Linux USB configuration and individual Bluetooth input tests also passed on real hardware; the revised full-suite chord verifier has passed simulated retry and continuation tests but still needs a complete hardware run.
+The simulator covers packet encoding, profile isolation, configuration, backup, restoration, dropped write acknowledgements and chord transition validation. The Linux USB configuration and individual Bluetooth input tests also passed on real hardware; the revised chord verifier has also completed a hardware run, exercising retry and continuation.
 
 ## Scope
 
