@@ -91,6 +91,36 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual({button for _, _, _, button in em06.MAP}, set(range(1, 9)))
         self.assertEqual(len(em06.SLOTS), 8)
 
+    def test_chord_pair_generation_and_masks(self):
+        self.assertEqual(len(em06.chord_pairs()), 28)
+        self.assertEqual(len(em06.chord_pairs(both_orders=True)), 56)
+        self.assertEqual(em06.chord_pairs(["M0", "M7"], True),
+                         [("M0", "M7"), ("M7", "M0")])
+        self.assertEqual([mask for _, mask in em06.chord_steps("M0", "M7")],
+                         [0x20, 0xa0, 0x80, 0])
+        with self.assertRaises(ValueError):
+            em06.chord_pairs(["M0", "M0"])
+
+    def test_chord_transition_checks(self):
+        report = lambda mask: bytes([1, mask, 0, 0, 0, 0, 0, 0])
+        def evaluate(packets, previous, expected):
+            source = iter(packets)
+            observed = []
+            result = em06.await_transition(
+                lambda deadline: next(source, None), previous, expected, observed.append)
+            return result, observed
+        (ok, _), observed = evaluate([report(0x20), report(0xa0)], 0x20, 0xa0)
+        self.assertTrue(ok)
+        self.assertEqual(observed, [report(0x20), report(0xa0)])
+        (ok, reason), _ = evaluate([report(0x80)], 0x20, 0xa0)
+        self.assertFalse(ok)
+        self.assertIn("unexpected", reason)
+        (ok, reason), _ = evaluate([report(0x20)], 0x20, 0xa0)
+        self.assertFalse(ok)
+        self.assertIn("timed out", reason)
+        (ok, _), _ = evaluate([report(0)], 0x80, 0)
+        self.assertTrue(ok)
+
     def test_profile_prompt(self):
         with patch("builtins.input", return_value="3"):
             self.assertEqual(em06.choose_profile(2), 3)
