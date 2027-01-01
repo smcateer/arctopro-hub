@@ -87,6 +87,29 @@ sudo python3 em06-config.py verify-chords --pair M0 M7 --both-orders
 
 A complete hardware run passed 26 of 28 distinct pairs (including M0+M7 after retry). M0+M3 and M5+M7 failed in both press orders: the second button is not reported while the first is physically held, but appears when the first is released. Other reverse press orders remain untested.
 
+## Diagnostic M3/M7 swap
+
+Temporarily exchange M3 and M7's HID assignments to determine whether the observed rollover limitation follows physical buttons or HID assignments. No firmware update is involved.
+
+With the normal eight-button mapping already configured, connect via USB as for setup:
+
+```sh
+sudo python3 em06-config.py setup --swap-m3-m7
+```
+
+Select the same profile used for the baseline test (profile 2 on the development device). Review and confirm. The command refuses an unrecognised starting mapping, saves a backup, and changes only M3 (B7 to B8) and M7 (B8 to B7).
+
+Switch to direct Bluetooth and run:
+
+```sh
+sudo python3 em06-config.py verify --swap-m3-m7
+sudo python3 em06-config.py verify-chords --swap-m3-m7 --conflicts --both-orders
+```
+
+The second command checks the four relevant pairs in both press orders. The log records the expected mapping. To run the entire pair matrix instead, omit `--conflicts`.
+
+Reconnect via USB and rerun ordinary `setup` on the same profile to return to the normal mapping. Alternatively restore the backup created immediately before the swap.
+
 ## Restore
 
 Each setup or restoration that makes changes saves the selected profile's 256-byte configuration table and the eight affected records under `./logs/`. Backup files are owned by the invoking user when running under `sudo`.
