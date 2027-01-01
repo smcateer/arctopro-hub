@@ -87,7 +87,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_mapping(self):
         self.assertEqual([(key, button) for key, _, _, button in em06.MAP],
-                         [(f"M{i}", i + 1) for i in range(8)])
+                         list(zip([f"M{i}" for i in range(8)], [6, 5, 4, 7, 2, 3, 1, 8])))
+        self.assertEqual({button for _, _, _, button in em06.MAP}, set(range(1, 9)))
         self.assertEqual(len(em06.SLOTS), 8)
 
     def test_profile_prompt(self):
