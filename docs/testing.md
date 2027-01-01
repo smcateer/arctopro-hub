@@ -108,6 +108,24 @@ The operator reapplied the normal mapping and ran all eight targeted trials over
 
 The assignment-history control did not change the conflicts. Previous assignments in the eight observed records are therefore less likely to explain the limitation. The operator recalls that earlier firmware revisions had fixed actions for some keys, particularly M3. Legacy per-switch logic is a plausible hypothesis, not a demonstrated cause; neither the earlier firmware nor the electrical scanning implementation has been verified. A useful further diagnostic would be to repeat the conflicting pair tests with conventional, distinct HID button assignments and compare the behaviour on the USB/2.4 GHz and Bluetooth input transports.
 
+### Standard HID buttons across transports
+
+Use the same profile and normal starting mapping as the baseline. Set up a temporary conventional-button mapping with `sudo python3 em06-config.py setup --standard-buttons`. The actual setup changes only three records: M0 B6→B4, M3 B7→B5 and M7 B8→B2. M5 stays B3. All eight records now use B1–B5; M1/M3, M2/M0 and M4/M7 deliberately duplicate assignments so ordinary pointer actions at M6, M4 and M5 stay available. Only the four diagnostic keys have distinct masks from one another, and tests involving two keys with identical masks are rejected.
+
+| Physical pair | Expected combined mask |
+| --- | --- |
+| M0 + M3 | 0x18 |
+| M0 + M7 | 0x0A |
+| M3 + M5 | 0x14 |
+| M5 + M7 | 0x06 |
+
+1. With the ProtoArc 2.4 GHz receiver connected and selected on the mouse, run the individual verifier with `--standard-buttons --usb`, then `sudo python3 em06-config.py verify-chords --standard-buttons --usb`.
+2. Switch to direct Bluetooth, verify individual inputs with `--standard-buttons`, and run `sudo python3 em06-config.py verify-chords --standard-buttons`.
+3. Retain both logs (the start record identifies USB vs Bluetooth and the expected mapping).
+4. Restore the normal unique eight-button mapping using ordinary `setup` on the same profile.
+
+The standard-button chord mode defaults to the same four diagnostic pairs in both press orders. Using identical expected masks on both transports eliminates the nonstandard padding-bit representation as a variable. If the original physical conflicts persist on both transports, this supports shared switch-handling logic or scanning before transport-specific reporting; a transport difference would warrant investigation of the respective reporting path. The USB input reader is based on the captured descriptor; actual USB input and the standard-button mapping have not yet been hardware-tested.
+
 Additional manual experiments:
 
 - Test releasing the second button first (reverse release order without reversing press order).
