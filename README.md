@@ -2,11 +2,11 @@
 
 An experimental, independent Linux configuration utility for the ProtoArc EM06 trackball.
 
-The EM06's firmware can transmit eight independent mouse-button bits over Bluetooth, even though its HID descriptor advertises only five buttons. ProtoArc Hub does not offer the three additional assignments. This tool configures them using the device's existing profile protocol, without changing the firmware.
+The EM06's firmware can transmit eight distinct mouse-button bits over Bluetooth, even though its HID descriptor advertises only five buttons. ProtoArc Hub does not offer the three additional assignments. This tool configures them using the device's existing profile protocol, without changing the firmware.
 
 The original motivation is to use the EM06 as an input device for a [Halcyon Kyria dongle](https://github.com/smcateer/zmk-halcyon-config), with button behaviours resolved by the keyboard's firmware rather than by the trackball's keyboard shortcuts or macros.
 
-**Experimental:** the native Linux configuration tool has now been tested on an EM06, with all eight writes verified by readback and all eight physical press/release mappings verified over Bluetooth. Simultaneous holds and native profile switching remain to be hardware-tested. Keep a second pointer available and use a spare profile for experiments. This project is independent of ProtoArc.
+**Experimental:** the native Linux configuration tool has now been tested on an EM06, with all eight writes verified by readback and all eight physical press/release mappings verified over Bluetooth. Initial simultaneous-hold testing has found both passing pairs and a conflicting pair; see the testing notes. Native profile switching remains to be hardware-tested. Keep a second pointer available and use a spare profile for experiments. This project is independent of ProtoArc.
 
 ## Requirements
 
@@ -40,7 +40,7 @@ sudo python3 em06-config.py setup
 
 The script asks which onboard profile (1–4) to activate, using the active profile as the default. It verifies the selected profile, reads its assignment table and displays the proposed changes. After confirmation, it saves a backup under `./logs/` and writes only the eight candidate physical-button records. Every write is verified by reading it back. Other profiles, macro storage and firmware are not changed.
 
-For the Kyria setup, profile 2 can be kept as the existing configuration and profile 3 used for the eight-button experiment. The script does not hardcode either profile.
+The eight-button mapping was verified on profile 2 of the development device. The script does not hardcode a profile.
 
 ## Button numbering
 
@@ -77,7 +77,7 @@ Check all 28 distinct button pairs:
 sudo python3 em06-config.py verify-chords
 ```
 
-Follow each prompt while keeping the specified button held. The verifier checks the individual press, combined mask, individual release and final release. It stops on the first unexpected transition or timeout and writes a JSONL log to `./logs/`.
+Follow each prompt while keeping the specified button held. The verifier checks the individual press, combined mask, individual release and final release. On an unexpected transition or a 10-second timeout, it records the failed pair, asks you to release all buttons and press Enter, and continues to the next pair. The complete pass/fail summary and raw reports are saved as JSONL under `./logs/`. The command returns exit status 1 if any pair fails.
 
 For a specific pair or both press orders:
 
@@ -85,7 +85,7 @@ For a specific pair or both press orders:
 sudo python3 em06-config.py verify-chords --pair M0 M7 --both-orders
 ```
 
-The chord verifier is new and has not yet been run on the physical device.
+Initial hardware tests passed M0+M1, M0+M2 and M0+M7. M0+M3 failed in both press orders: the first button's bit disappeared when the second was pressed. Full pair coverage is still pending.
 
 ## Restore
 
@@ -132,7 +132,7 @@ Run the hardware-independent tests:
 python3 -m unittest discover -s tests -v
 ```
 
-The simulator covers packet encoding, profile isolation, configuration, backup, restoration, dropped write acknowledgements and chord transition validation. The Linux USB configuration and individual Bluetooth input tests also passed on real hardware; simultaneous button behaviour is the next experiment.
+The simulator covers packet encoding, profile isolation, configuration, backup, restoration, dropped write acknowledgements and chord transition validation. The Linux USB configuration and individual Bluetooth input tests also passed on real hardware; the revised full-suite chord verifier has passed simulated continuation tests but still needs a complete hardware run.
 
 ## Scope
 
