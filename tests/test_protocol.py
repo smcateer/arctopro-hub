@@ -1,6 +1,7 @@
 """Hardware-independent tests using a simulated configuration transport."""
 import contextlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -120,6 +121,43 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn("timed out", reason)
         (ok, _), _ = evaluate([report(0)], 0x80, 0)
         self.assertTrue(ok)
+
+    def test_chord_suite_continues_after_unexpected_transition_and_timeout(self):
+        pairs = [("M0", "M3"), ("M0", "M7"), ("M1", "M3"), ("M1", "M2")]
+        states = iter([0x20, 0x40,                 # unexpected state
+                       0x20, 0xa0, 0x80, 0,       # pass
+                       0x10, None,                 # timeout
+                       0x10, 0x18, 0x08, 0])      # pass
+        events = []
+        def read_report(deadline):
+            state = next(states)
+            return None if state is None else bytes([1, state, 0, 0, 0, 0, 0, 0])
+        def log(kind, **fields):
+            events.append((kind, fields))
+        def recover():
+            log("recovered")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            status = em06.run_chord_pairs(pairs, read_report, log, recover)
+        self.assertEqual(status, 1)
+        self.assertEqual([e[1]["index"] for e in events if e[0] == "pair"], [1, 2, 3, 4])
+        self.assertEqual([e[0] for e in events if e[0] in ("failed", "recovered", "pair_pass")],
+                         ["failed", "recovered", "pair_pass", "failed", "recovered", "pair_pass"])
+        summary = events[-1][1]
+        self.assertEqual(events[-1][0], "complete")
+        self.assertEqual((summary["passed"], summary["failed"], summary["total"]), (2, 2, 4))
+        self.assertIn("unexpected", summary["failures"][0]["reason"])
+        self.assertIn("timed out", summary["failures"][1]["reason"])
+        self.assertIn("2/4 passed, 2 failed", out.getvalue())
+
+    def test_chord_suite_all_pass(self):
+        reports = iter(bytes([1, mask, 0, 0, 0, 0, 0, 0]) for mask in (0x20, 0xa0, 0x80, 0))
+        events = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = em06.run_chord_pairs([("M0", "M7")], lambda deadline: next(reports),
+                                          lambda kind, **fields: events.append((kind, fields)),
+                                          lambda: self.fail("Unexpected recovery"))
+        self.assertEqual(status, 0)
+        self.assertEqual(events[-1], ("complete", dict(passed=1, failed=0, total=1, failures=[])))
 
     def test_profile_prompt(self):
         with patch("builtins.input", return_value="3"):
