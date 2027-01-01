@@ -69,7 +69,7 @@ Disconnect from the USB configuration connection as necessary and connect the EM
 sudo python3 em06-config.py verify
 ```
 
-Follow the prompts to press and release M0 through M7, one at a time. The script reads the raw HID reports, compares each press with the expected bitmask and checks for release. A PASS here means the physical address mapping and raw transmission agree for that button. It does not by itself establish that multiple simultaneous holds work independently.
+Follow the prompts to press and release M0 through M7, one at a time. The script reads the raw HID reports, compares each press with the expected bitmask and checks for release. On failure or timeout, release all buttons and enter `r` to retry the same key, or press Enter to accept the failure and continue. A PASS here means the physical address mapping and raw transmission agree for that button. It does not by itself establish that multiple simultaneous holds work independently.
 
 Check all 28 distinct button pairs:
 
@@ -77,7 +77,7 @@ Check all 28 distinct button pairs:
 sudo python3 em06-config.py verify-chords
 ```
 
-Follow each prompt while keeping the specified button held. The verifier checks the individual press, combined mask, individual release and final release. On an unexpected transition or a 10-second timeout, it records the failed pair, asks you to release all buttons and press Enter, and continues to the next pair. The complete pass/fail summary and raw reports are saved as JSONL under `./logs/`. The command returns exit status 1 if any pair fails.
+Follow each prompt while keeping the specified button held. The verifier checks the individual press, combined mask, individual release and final release. On an unexpected transition or a 10-second timeout, release all buttons and enter `r` to repeat the full pair, or press Enter to accept the failure and move on. You can retry as often as needed. The JSONL log under `./logs/` retains every attempt, raw report and decision. The summary counts each pair once, separately reporting retries and passes after retry. The command returns exit status 1 if any pair remains failed.
 
 For a specific pair or both press orders:
 
@@ -132,7 +132,7 @@ Run the hardware-independent tests:
 python3 -m unittest discover -s tests -v
 ```
 
-The simulator covers packet encoding, profile isolation, configuration, backup, restoration, dropped write acknowledgements and chord transition validation. The Linux USB configuration and individual Bluetooth input tests also passed on real hardware; the revised full-suite chord verifier has passed simulated continuation tests but still needs a complete hardware run.
+The simulator covers packet encoding, profile isolation, configuration, backup, restoration, dropped write acknowledgements and chord transition validation. The Linux USB configuration and individual Bluetooth input tests also passed on real hardware; the revised full-suite chord verifier has passed simulated retry and continuation tests but still needs a complete hardware run.
 
 ## Scope
 
