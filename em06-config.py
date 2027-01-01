@@ -7,6 +7,7 @@ pairing, DPI settings or macro storage is modified. Close ProtoArc Hub first.
 import argparse
 import datetime as dt
 import json
+from itertools import combinations
 import os
 from pathlib import Path
 import select
@@ -18,7 +19,8 @@ BT_ID = "0005:000025A7:0000FA67"
 # Exact vendor report collection from the observed USB descriptor.
 CONFIG_COLLECTION = bytes.fromhex("06 02 ff 09 02 a1 01 85 08")
 REPORT_ID = 8
-# M1/M7 address assignment in particular is provisional until physical verification.
+# Physical addresses verified in an end-to-end USB setup / Bluetooth input test.
+# Keep the readback and verification checks for other devices and revisions.
 # Preserve ordinary pointer behaviour when used without the Kyria dongle.
 # Assign undocumented bits only to the three remaining physical switches.
 MAP = [
@@ -239,7 +241,7 @@ def snapshot(e):
     return p, table, table_records(table)
 
 def print_map(records, desired=None):
-    print("Physical mapping (inferred; verify after setup)")
+    print("Physical mapping (verify after setup)")
     print("Key  Physical       Address  Current record  Current action        Target")
     for key, name, a, b in MAP:
         r = records[a]
@@ -255,7 +257,7 @@ def user_ownership(fd_or_path):
         else:
             os.chown(fd_or_path, uid, gid)
 
-def save_backup(profile, table, records):
+def logs_folder():
     folder = Path("logs")
     try:
         folder.mkdir(mode=0o700)
@@ -264,8 +266,14 @@ def save_backup(profile, table, records):
             raise ProtocolError(f"{folder} exists but is not a directory")
     else:
         user_ownership(folder)
+    return folder
+
+def log_path(suffix):
     stamp = dt.datetime.now().strftime("%Y%m%d%H%M%S-%f")
-    path = folder / f"{stamp}-em06-profile-{profile}.json"
+    return logs_folder() / f"{stamp}-{suffix}"
+
+def save_backup(profile, table, records):
+    path = log_path(f"em06-profile-{profile}.json")
     payload = {
         "format": "em06-config-v1", "usb_id": USB_ID, "profile": profile,
         "table_0000_00ff": table.hex(),
@@ -362,6 +370,117 @@ def verify():
     finally:
         os.close(fd)
 
+
+def chord_pairs(pair=None, both_orders=False):
+    keys = [key for key, _, _, _ in MAP]
+    pairs = [tuple(pair)] if pair else list(combinations(keys, 2))
+    if any(a == b or a not in keys or b not in keys for a, b in pairs):
+        raise ValueError("Choose two different physical buttons (M0–M7)")
+    if both_orders:
+        pairs = [ordered for a, b in pairs for ordered in ((a, b), (b, a))]
+    return pairs
+
+def chord_steps(first, second):
+    masks = {key: 1 << (button - 1) for key, _, _, button in MAP}
+    a, b = masks[first], masks[second]
+    return [(f"Press {first}", a),
+            (f"Press {second} while holding {first}", a | b),
+            (f"Release {first} while holding {second}", b),
+            (f"Release {second}", 0)]
+
+def await_transition(read_report, previous, expected, record, timeout=10):
+    """Require exactly the requested transition; ignore unchanged-state reports."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        raw = read_report(deadline)
+        if raw is None:
+            break
+        if len(raw) != 8 or raw[0] != 1:
+            continue
+        state = raw[1]
+        record(raw)
+        if state == previous:
+            continue
+        if state == expected:
+            return True, "matched"
+        return False, f"unexpected button state {state:08b}, expected {expected:08b}"
+    return False, f"timed out waiting for {expected:08b}"
+
+def verify_chords(pair=None, both_orders=False):
+    pairs = chord_pairs(pair, both_orders)
+    dev = unique_device(BT_ID)
+    print(f"Bluetooth raw report reader: {dev}")
+    print(f"Testing {len(pairs)} ordered pair(s). Follow each press/release prompt.")
+    print("This is read-only and stops on the first unexpected transition or timeout.")
+    input("Release all mouse buttons, then press Enter to start: ")
+    path = log_path("em06-chords.jsonl")
+    fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with path.open("x", encoding="utf-8", buffering=1) as out:
+            os.fchmod(out.fileno(), 0o600)
+            user_ownership(out.fileno())
+
+            def log(kind, **fields):
+                out.write(json.dumps({"time": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                      "monotonic": time.monotonic(),
+                                      "kind": kind, **fields}) + "\n")
+
+            def read_report(deadline):
+                while time.monotonic() < deadline:
+                    if not select.select([fd], [], [], max(0, deadline-time.monotonic()))[0]:
+                        return None
+                    try:
+                        raw = os.read(fd, 64)
+                    except BlockingIOError:
+                        continue
+                    if not raw:
+                        raise ProtocolError("Bluetooth device disconnected")
+                    return raw
+                return None
+
+            log("start", pairs=pairs)
+            try:
+                # Remove reports queued before the first instruction.
+                for _ in range(128):
+                    if not select.select([fd], [], [], 0)[0]:
+                        break
+                    try:
+                        raw = os.read(fd, 64)
+                    except BlockingIOError:
+                        break
+                    if not raw:
+                        raise ProtocolError("Bluetooth device disconnected")
+                for index, (a, b) in enumerate(pairs, 1):
+                    print(f"\nPair {index}/{len(pairs)}: {a} + {b}", flush=True)
+                    log("pair", first=a, second=b, index=index)
+                    previous = 0
+                    for action, expected in chord_steps(a, b):
+                        print(f"  {action}: expect {expected:08b}", flush=True)
+                        log("step", action=action, expected=expected, previous=previous)
+                        def record(raw):
+                            log("report", buttons=raw[1], raw=raw.hex(" "))
+                            if raw[1] != previous:
+                                print(f"    {raw[1]:08b} | {raw.hex(' ')}", flush=True)
+                        ok, reason = await_transition(read_report, previous, expected, record)
+                        log("result", ok=ok, reason=reason)
+                        if not ok:
+                            print(f"  FAIL: {reason}. Release all buttons.", flush=True)
+                            log("failed", first=a, second=b, action=action, reason=reason)
+                            return 1
+                        previous = expected
+                    print("  PASS", flush=True)
+                    log("pair_pass", first=a, second=b)
+                log("complete", passed=len(pairs))
+                print(f"All {len(pairs)} ordered pairs passed.")
+                return 0
+            except (Exception, KeyboardInterrupt) as exc:
+                log("aborted", error=str(exc))
+                raise
+            finally:
+                print(f"Chord log: {path}", flush=True)
+    finally:
+        os.close(fd)
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--debug", action="store_true", help="print raw configuration packets")
@@ -371,9 +490,16 @@ def main():
     restore = sub.add_parser("restore", help="restore eight records from a previous setup backup")
     restore.add_argument("backup", type=Path)
     sub.add_parser("verify", help="test all eight physical buttons over Bluetooth (read-only)")
+    chords = sub.add_parser("verify-chords", help="test simultaneous button holds over Bluetooth (read-only)")
+    chords.add_argument("--pair", nargs=2, choices=[key for key, _, _, _ in MAP],
+                        metavar=("FIRST", "SECOND"), help="test just these two physical buttons")
+    chords.add_argument("--both-orders", action="store_true",
+                        help="also repeat each pair with the press order reversed")
     args = ap.parse_args()
     if args.command == "verify":
         return verify()
+    if args.command == "verify-chords":
+        return verify_chords(args.pair, args.both_orders)
     dev = unique_device(USB_ID, configuration=True)
     print(f"USB configuration interface: {dev}")
     t = HidTransport(dev, debug=args.debug)
@@ -408,7 +534,7 @@ def main():
         if args.command == "setup":
             desired = {a: assignment(b) for _, _, a, b in MAP}
             print_map(current, desired)
-            print("M1/M7 addresses are provisional. This changes the active profile only.")
+            print("This changes the active profile only.")
             print("Standard pointer actions stay in their usual physical positions. "
                   "Keep a spare pointer until the mapping is verified.")
         else:
