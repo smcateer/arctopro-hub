@@ -4,7 +4,7 @@
 
 The vendor web Hub exchanges WebHID output and input reports, using report ID 8 and a 16-byte payload on vendor-defined usage page `0xFF02`. A passive browser logger recorded 755 outgoing and 506 incoming reports while assignments and profiles were changed. All 1,261 packets met the checksum rule below.
 
-Observed USB configuration interface: `260D:1254`. Observed Bluetooth interface: `25A7:FA67`. The configuration interface is distinct from the ordinary mouse and keyboard collections. Configuration was tested via the browser's USB connection; input transmission was verified separately using Bluetooth.
+Observed USB configuration interface: `260D:1254`. Observed Bluetooth interface: `25A7:FA67`. The configuration interface is distinct from the ordinary mouse and keyboard collections. Configuration was initially tested via the browser's USB connection and subsequently via the native Linux hidraw utility. Input transmission was verified separately using Bluetooth.
 
 ## Packet layout
 
@@ -123,10 +123,27 @@ The mouse report also carries two 16-bit relative coordinates, an eight-bit whee
 
 A standard HID parser may ignore the upper three bits because they are declared constant. A receiver such as the Kyria dongle that reads the raw report can instead treat the whole byte as button state. This should be done only for the known EM06 mouse report format, rather than by overriding padding semantics globally.
 
+## End-to-end native configuration test
+
+On 2027-01-01 the CLI configured its eight standard assignment records in active profile 2 using the USB hidraw interface. All eight were verified by readback. The device was then connected directly via Bluetooth and the individual input verifier passed every physical button:
+
+| Physical position | Press mask | Release mask |
+| --- | --- | --- |
+| M0 | `0x20` | `0x00` |
+| M1 | `0x10` | `0x00` |
+| M2 | `0x08` | `0x00` |
+| M3 | `0x40` | `0x00` |
+| M4 | `0x02` | `0x00` |
+| M5 | `0x04` | `0x00` |
+| M6 | `0x01` | `0x00` |
+| M7 | `0x80` | `0x00` |
+
+This verifies the full physical mapping and the native USB configuration transport on the tested device, not just the browser probe. The profile was already active, so this run did not exercise native profile switching.
+
 ## Unverified details
 
-- The complete M0–M7 physical-address mapping and simultaneous holds have not yet been experimentally confirmed.
+- Simultaneous holds and movement while buttons are held have not yet been experimentally confirmed.
 - Support for upper button bits through wired USB and the proprietary 2.4 GHz radio link has not been established.
 - How the manufacturer internally stores or represents button state is not known.
-- The Linux hidraw write path is implemented from the browser protocol but has not yet been hardware-tested.
+- The Linux hidraw write path and all eight USB configuration records have been hardware-tested. Native profile switching and restoration have been tested in the simulator, not yet on the device.
 - Profile identifiers 1 and 2 were observed during capture; 1–4 are offered by the tool based on the advertised onboard profile count. Actual activation is verified before writing.
