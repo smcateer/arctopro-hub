@@ -92,6 +92,47 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual({button for _, _, _, button in em06.MAP}, set(range(1, 9)))
         self.assertEqual(len(em06.SLOTS), 8)
 
+    def test_swap_changes_only_two_known_records_and_restores(self):
+        normal = em06.assignment_table()
+        swapped = em06.setup_records(normal, True)
+        self.assertEqual({a for a in normal if normal[a] != swapped[a]}, {0x80, 0x74})
+        self.assertEqual(swapped[0x80], em06.assignment(8))
+        self.assertEqual(swapped[0x74], em06.assignment(7))
+        self.assertEqual(em06.setup_records(swapped, True), swapped)
+        with self.assertRaises(em06.ProtocolError):
+            em06.setup_records({**normal, 0x60: em06.assignment(2)}, True)
+        transport = FakeTransport()
+        device = em06.EM06(transport)
+        with contextlib.redirect_stdout(io.StringIO()):
+            em06.apply(device, normal, 2)
+            transport.writes.clear()
+            em06.apply(device, swapped, 2)
+            self.assertEqual(em06.snapshot(device)[2], swapped)
+            self.assertEqual({addr for _, addr, _ in transport.writes}, {0x80, 0x74})
+            self.assertEqual(len(transport.writes), 2)
+            transport.writes.clear()
+            em06.apply(device, em06.setup_records(swapped), 2)
+        self.assertEqual(em06.snapshot(device)[2], normal)
+        self.assertEqual(len(transport.writes), 2)
+
+    def test_swap_conflict_pairs_and_expected_masks(self):
+        pairs = em06.chord_pairs(conflicts=True, both_orders=True)
+        self.assertEqual(len(pairs), 8)
+        self.assertEqual(set(pairs), {(a, b) for pair in [("M0", "M3"), ("M0", "M7"),
+                            ("M5", "M3"), ("M5", "M7")] for a, b in (pair, pair[::-1])})
+        expected = {("M0", "M3"): 0xa0, ("M0", "M7"): 0x60,
+                    ("M3", "M5"): 0x84, ("M5", "M7"): 0x44}
+        for (a, b), mask in expected.items():
+            self.assertEqual(em06.chord_steps(a, b, True)[1][1], mask)
+            self.assertEqual(em06.chord_steps(b, a, True)[1][1], mask)
+        with self.assertRaises(ValueError):
+            em06.chord_pairs(["M0", "M3"], conflicts=True)
+        reports = iter(bytes([1, mask, 0, 0, 0, 0, 0, 0]) for mask in (0x20, 0xa0, 0x80, 0))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(em06.run_chord_pairs([("M0", "M3")],
+                lambda deadline: next(reports), lambda kind, **fields: None,
+                lambda: self.fail("Unexpected recovery"), swap_m3_m7=True), 0)
+
     def test_chord_pair_generation_and_masks(self):
         self.assertEqual(len(em06.chord_pairs()), 28)
         self.assertEqual(len(em06.chord_pairs(both_orders=True)), 56)
