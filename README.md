@@ -110,6 +110,32 @@ The second command checks the four relevant pairs in both press orders. The log 
 
 Reconnect via USB and rerun ordinary `setup` on the same profile to return to the normal mapping. Alternatively restore the backup created immediately before the swap.
 
+## Standard-button / transport diagnostic
+
+The four keys in the rollover experiment can use distinct, ordinary HID buttons (B1–B5), while leaving the primary pointer assignments unchanged. This mode temporarily changes M0 to B4, M3 to B5, and M7 to B2; M5 stays B3. Some other keys intentionally duplicate these assignments, so the mode is intended only for the four relevant chords.
+
+With the normal eight-button mapping already configured, connect via the ProtoArc USB receiver or cable, close Hub, then run:
+
+```sh
+sudo python3 em06-config.py setup --standard-buttons
+```
+
+Select the same profile as the baseline, review the backup and assignments, and confirm. For the standard-button chord command, the default test set is the four relevant pairs **in both press orders** (eight trials). The same report decoder is used for USB and Bluetooth because the captured descriptors have the same mouse report ID and layout. To test the receiver, keep the mouse in 2.4 GHz mode and run:
+
+```sh
+sudo python3 em06-config.py verify --standard-buttons --usb
+sudo python3 em06-config.py verify-chords --standard-buttons --usb
+```
+
+Then connect directly via Bluetooth, without changing assignments:
+
+```sh
+sudo python3 em06-config.py verify --standard-buttons
+sudo python3 em06-config.py verify-chords --standard-buttons
+```
+
+Keep the terminal focused and do not hold any non-requested keys. The two logs identify the expected mapping and transport. USB detection requires the observed EM06 VID/PID and mouse report collection, excluding the keyboard collection; wired and receiver modes both appear as USB, so record which connection was actually used. The USB input reader has been simulator-tested against the captured report descriptor, but needs hardware verification. On completion, reconnect via USB and run ordinary `setup` on the same profile, or use the backup, to restore the unique eight-button mapping.
+
 ## Restore
 
 Each setup or restoration that makes changes saves the selected profile's 256-byte configuration table and the eight affected records under `./logs/`. Backup files are owned by the invoking user when running under `sudo`. New backups record both the Hub profile number and raw device ID. Legacy v1 backups retain the raw identifier in the `profile` field; for example, a legacy backup named `em06-profile-2.json` refers to Hub profile 3. The restore command handles both formats without shifting legacy identifiers.
@@ -130,8 +156,8 @@ If a write fails, the script stops and reports its recovery command. Some earlie
 | --- | --- |
 | `inspect` | Read the active profile and display the candidate button records. |
 | `setup` | Select a profile, confirm, back up and configure M0–M7. |
-| `verify` | Read Bluetooth input reports and check the physical button mapping. |
-| `verify-chords` | Check simultaneous holds and independent releases for all 28 pairs; logs JSONL. |
+| `verify` | Read Bluetooth (or `--usb`) input reports and check the button mapping. |
+| `verify-chords` | Check simultaneous holds and independent releases; logs JSONL. |
 | `restore <backup>` | Restore the eight records from a backup. |
 | `--debug inspect` | Include hexadecimal configuration request/response packets. |
 | `--help` | List available commands. |
