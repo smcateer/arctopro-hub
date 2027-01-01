@@ -53,6 +53,25 @@ All other pairs passed in the tested order. These observations also verify that 
 
 A targeted reverse-order M7+M5 test failed too: 0x80 → 0x04 (expected combined mask 0x84), then 0x00 during recovery. The operator clarified the physical sequence for the failing chords: the first press is reported, the second press produces no change, and the first release exposes the second button's bit. The verifier reports that last transition as an unexpected mask because it was still waiting for the combined state of both buttons. This is evidence of pair-specific rollover suppression with deferred recognition, not immediate replacement of the first bit by the second press. The raw log does not independently timestamp physical actions. It remains unclear whether the conflict follows the physical switches or their assigned HID bits. The other reverse press orders and alternate release orders remain untested.
 
+### Controlled assignment swap
+
+The normal setup assigns M3=B7 (0x40) and M7=B8 (0x80). Exchanging only these two assignments separates the two proposed causes without changing the other six keys or physical switch positions.
+
+On the same profile as the baseline, connect via USB, run `sudo python3 em06-config.py setup --swap-m3-m7`, and retain the printed backup path. The setup requires the normal (or already-swapped) eight-button mapping and changes only the two known records. Switch to direct Bluetooth, run `sudo python3 em06-config.py verify --swap-m3-m7` to verify individual inputs, then run:
+
+```sh
+sudo python3 em06-config.py verify-chords --swap-m3-m7 --conflicts --both-orders
+```
+
+| Physical pair | Combined mask after swap | If physical conflict persists | If HID-bit conflict moves |
+| --- | --- | --- | --- |
+| M0 + M3 | 0xA0 | FAIL | PASS |
+| M0 + M7 | 0x60 | PASS | FAIL |
+| M3 + M5 | 0x84 | PASS | FAIL |
+| M5 + M7 | 0x44 | FAIL | PASS |
+
+Mixed results would require further investigation. This is a controlled diagnostic, not a definitive identification of circuitry or firmware internals. The swap write, restoration, expected masks and focused pair generation have been simulator-tested; hardware results are pending. To revert, reconnect via USB and run ordinary `setup` on the same profile (or use the pre-swap backup).
+
 Additional manual experiments:
 
 - Test releasing the second button first (reverse release order without reversing press order).
