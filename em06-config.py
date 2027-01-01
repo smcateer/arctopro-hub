@@ -323,47 +323,74 @@ def apply(e, records, profile):
         e.write_slot(a, records[a], profile)
         print(f"0x{a:04x}: verified {records[a].hex(' ')}", flush=True)
 
+def retry_prompt():
+    """Confirm physical release and choose whether to repeat the test."""
+    while True:
+        answer = input("  Release ALL mouse buttons. [r] Retry / [Enter] Continue: ").strip().lower()
+        if answer in ("r", "retry"):
+            return True
+        if not answer:
+            return False
+        print("  Enter r to retry, or press Enter to accept the failure.")
+
+
 def verify():
     dev = unique_device(BT_ID)
     print(f"Bluetooth raw report reader: {dev}")
     print("For each key, press/release it once without holding any other button.")
-    print("If no mouse report arrives within 10 seconds, the test fails.")
+    print("Each test has a 10-second timeout; failed tests can be retried.")
     fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
     passed = True
     try:
         for key, name, _, button in MAP:
-            for _ in range(128):
-                if not select.select([fd], [], [], 0)[0]:
+            attempt = 1
+            while True:
+                for _ in range(128):
+                    if not select.select([fd], [], [], 0)[0]:
+                        break
+                    try:
+                        raw = os.read(fd, 64)
+                    except BlockingIOError:
+                        break
+                    if not raw:
+                        raise ProtocolError("Bluetooth device disconnected")
+                expected = 1 << (button - 1)
+                suffix = f" (attempt {attempt})" if attempt > 1 else ""
+                print(f"Press/release {key} ({name}): expect {expected:08b}{suffix}", flush=True)
+                deadline = time.monotonic() + 10
+                seen_press = False
+                unexpected = False
+                actual = None
+                ok = False
+                while time.monotonic() < deadline:
+                    if not select.select([fd], [], [], max(0, deadline-time.monotonic()))[0]:
+                        break
+                    try:
+                        raw = os.read(fd, 64)
+                    except BlockingIOError:
+                        continue
+                    if not raw:
+                        raise ProtocolError("Bluetooth device disconnected")
+                    if len(raw) != 8 or raw[0] != 1:
+                        continue
+                    state = raw[1]
+                    if state:
+                        actual = state
+                        seen_press = True
+                        unexpected |= state != expected
+                        print(f"  {state:08b}  {raw.hex(' ')}", flush=True)
+                    elif seen_press:
+                        print(f"  {state:08b}  {raw.hex(' ')}", flush=True)
+                        ok = actual == expected and not unexpected
+                        break
+                if ok:
+                    print("  PASS" if attempt == 1 else f"  PASS (attempt {attempt})", flush=True)
                     break
-                if not os.read(fd, 64):
-                    raise ProtocolError("Bluetooth device disconnected")
-            expected = 1 << (button - 1)
-            print(f"Press/release {key} ({name}): expect {expected:08b}", flush=True)
-            deadline = time.monotonic() + 10
-            seen_press = False
-            unexpected = False
-            actual = None
-            ok = False
-            while time.monotonic() < deadline:
-                if not select.select([fd], [], [], max(0, deadline-time.monotonic()))[0]:
+                print(f"  FAIL (observed {actual!r})", flush=True)
+                if not retry_prompt():
+                    passed = False
                     break
-                raw = os.read(fd, 64)
-                if not raw:
-                    raise ProtocolError("Bluetooth device disconnected")
-                if len(raw) != 8 or raw[0] != 1:
-                    continue
-                state = raw[1]
-                if state:
-                    actual = state
-                    seen_press = True
-                    unexpected |= state != expected
-                    print(f"  {state:08b}  {raw.hex(' ')}", flush=True)
-                elif seen_press:
-                    print(f"  {state:08b}  {raw.hex(' ')}", flush=True)
-                    ok = actual == expected and not unexpected
-                    break
-            passed &= ok
-            print("  PASS" if ok else f"  FAIL (observed {actual!r})", flush=True)
+                attempt += 1
         print("All eight physical mappings verified." if passed else
               "Some physical mappings differ or could not be verified.")
         return 0 if passed else 1
@@ -406,38 +433,61 @@ def await_transition(read_report, previous, expected, record, timeout=10):
         return False, f"unexpected button state {state:08b}, expected {expected:08b}"
     return False, f"timed out waiting for {expected:08b}"
 
+def run_chord_attempt(a, b, read_report, log):
+    """Return failure details, or None if all four transitions pass."""
+    previous = 0
+    for action, expected in chord_steps(a, b):
+        print(f"  {action}: expect {expected:08b}", flush=True)
+        log("step", action=action, expected=expected, previous=previous)
+        def record(raw):
+            log("report", buttons=raw[1], raw=raw.hex(" "))
+            if raw[1] != previous:
+                print(f"    {raw[1]:08b} | {raw.hex(' ')}", flush=True)
+        ok, reason = await_transition(read_report, previous, expected, record)
+        log("result", ok=ok, reason=reason)
+        if not ok:
+            return dict(first=a, second=b, action=action, reason=reason)
+        previous = expected
+    return None
+
+
 def run_chord_pairs(pairs, read_report, log, recover):
-    """Run all pairs, resynchronising after each failed pair."""
+    """Run all pairs, offering a fresh attempt after every failure."""
     passed = 0
     failures = []
+    retries = 0
+    passed_after_retry = 0
     for index, (a, b) in enumerate(pairs, 1):
-        print(f"\nPair {index}/{len(pairs)}: {a} + {b}", flush=True)
-        log("pair", first=a, second=b, index=index)
-        previous = 0
-        for action, expected in chord_steps(a, b):
-            print(f"  {action}: expect {expected:08b}", flush=True)
-            log("step", action=action, expected=expected, previous=previous)
-            def record(raw):
-                log("report", buttons=raw[1], raw=raw.hex(" "))
-                if raw[1] != previous:
-                    print(f"    {raw[1]:08b} | {raw.hex(' ')}", flush=True)
-            ok, reason = await_transition(read_report, previous, expected, record)
-            log("result", ok=ok, reason=reason)
-            if not ok:
-                print(f"  FAIL: {reason}", flush=True)
-                failure = dict(first=a, second=b, action=action, reason=reason)
-                failures.append(failure)
-                log("failed", **failure)
-                recover()
+        attempt = 1
+        while True:
+            suffix = f" (attempt {attempt})" if attempt > 1 else ""
+            print(f"\nPair {index}/{len(pairs)}: {a} + {b}{suffix}", flush=True)
+            log("pair", first=a, second=b, index=index, attempt=attempt)
+
+            def attempt_log(kind, **fields):
+                log(kind, index=index, attempt=attempt, **fields)
+
+            failure = run_chord_attempt(a, b, read_report, attempt_log)
+            if failure is None:
+                passed += 1
+                passed_after_retry += attempt > 1
+                print("  PASS" if attempt == 1 else f"  PASS (attempt {attempt})", flush=True)
+                attempt_log("pair_pass", first=a, second=b)
                 break
-            previous = expected
-        else:
-            passed += 1
-            print("  PASS", flush=True)
-            log("pair_pass", first=a, second=b)
+            print(f"  FAIL: {failure['reason']}", flush=True)
+            attempt_log("failed", **failure)
+            retry = recover()
+            attempt_log("decision", first=a, second=b, retry=bool(retry))
+            if not retry:
+                failures.append(dict(attempt=attempt, **failure))
+                break
+            attempt += 1
+            retries += 1
     log("complete", passed=passed, failed=len(failures), total=len(pairs),
-        failures=failures)
+        failures=failures, retries=retries, passed_after_retry=passed_after_retry)
     print(f"\nResults: {passed}/{len(pairs)} passed, {len(failures)} failed.")
+    if retries:
+        print(f"Retries: {retries}; {passed_after_retry} pair(s) passed after retry.")
     for failure in failures:
         print(f"  {failure['first']} + {failure['second']}: "
               f"{failure['action']} — {failure['reason']}")
@@ -448,7 +498,7 @@ def verify_chords(pair=None, both_orders=False):
     dev = unique_device(BT_ID)
     print(f"Bluetooth raw report reader: {dev}")
     print(f"Testing {len(pairs)} ordered pair(s). Follow each press/release prompt.")
-    print("This is read-only. Failed pairs are recorded; testing continues after release.")
+    print("This is read-only. After a failed attempt, retry or continue to the next pair.")
     input("Release all mouse buttons, then press Enter to start: ")
     path = log_path("em06-chords.jsonl")
     fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
@@ -491,9 +541,10 @@ def verify_chords(pair=None, both_orders=False):
 
             def recover():
                 log("recovery_start")
-                input("  Release ALL mouse buttons, then press Enter to continue: ")
+                retry = retry_prompt()
                 drain_reports()
                 log("recovery_complete")
+                return retry
 
             log("start", pairs=pairs)
             try:
