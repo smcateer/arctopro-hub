@@ -406,12 +406,49 @@ def await_transition(read_report, previous, expected, record, timeout=10):
         return False, f"unexpected button state {state:08b}, expected {expected:08b}"
     return False, f"timed out waiting for {expected:08b}"
 
+def run_chord_pairs(pairs, read_report, log, recover):
+    """Run all pairs, resynchronising after each failed pair."""
+    passed = 0
+    failures = []
+    for index, (a, b) in enumerate(pairs, 1):
+        print(f"\nPair {index}/{len(pairs)}: {a} + {b}", flush=True)
+        log("pair", first=a, second=b, index=index)
+        previous = 0
+        for action, expected in chord_steps(a, b):
+            print(f"  {action}: expect {expected:08b}", flush=True)
+            log("step", action=action, expected=expected, previous=previous)
+            def record(raw):
+                log("report", buttons=raw[1], raw=raw.hex(" "))
+                if raw[1] != previous:
+                    print(f"    {raw[1]:08b} | {raw.hex(' ')}", flush=True)
+            ok, reason = await_transition(read_report, previous, expected, record)
+            log("result", ok=ok, reason=reason)
+            if not ok:
+                print(f"  FAIL: {reason}", flush=True)
+                failure = dict(first=a, second=b, action=action, reason=reason)
+                failures.append(failure)
+                log("failed", **failure)
+                recover()
+                break
+            previous = expected
+        else:
+            passed += 1
+            print("  PASS", flush=True)
+            log("pair_pass", first=a, second=b)
+    log("complete", passed=passed, failed=len(failures), total=len(pairs),
+        failures=failures)
+    print(f"\nResults: {passed}/{len(pairs)} passed, {len(failures)} failed.")
+    for failure in failures:
+        print(f"  {failure['first']} + {failure['second']}: "
+              f"{failure['action']} — {failure['reason']}")
+    return 1 if failures else 0
+
 def verify_chords(pair=None, both_orders=False):
     pairs = chord_pairs(pair, both_orders)
     dev = unique_device(BT_ID)
     print(f"Bluetooth raw report reader: {dev}")
     print(f"Testing {len(pairs)} ordered pair(s). Follow each press/release prompt.")
-    print("This is read-only and stops on the first unexpected transition or timeout.")
+    print("This is read-only. Failed pairs are recorded; testing continues after release.")
     input("Release all mouse buttons, then press Enter to start: ")
     path = log_path("em06-chords.jsonl")
     fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
@@ -438,9 +475,8 @@ def verify_chords(pair=None, both_orders=False):
                     return raw
                 return None
 
-            log("start", pairs=pairs)
-            try:
-                # Remove reports queued before the first instruction.
+            def drain_reports():
+                # Discard stale reports before another pair, logging any recovery traffic.
                 for _ in range(128):
                     if not select.select([fd], [], [], 0)[0]:
                         break
@@ -450,29 +486,19 @@ def verify_chords(pair=None, both_orders=False):
                         break
                     if not raw:
                         raise ProtocolError("Bluetooth device disconnected")
-                for index, (a, b) in enumerate(pairs, 1):
-                    print(f"\nPair {index}/{len(pairs)}: {a} + {b}", flush=True)
-                    log("pair", first=a, second=b, index=index)
-                    previous = 0
-                    for action, expected in chord_steps(a, b):
-                        print(f"  {action}: expect {expected:08b}", flush=True)
-                        log("step", action=action, expected=expected, previous=previous)
-                        def record(raw):
-                            log("report", buttons=raw[1], raw=raw.hex(" "))
-                            if raw[1] != previous:
-                                print(f"    {raw[1]:08b} | {raw.hex(' ')}", flush=True)
-                        ok, reason = await_transition(read_report, previous, expected, record)
-                        log("result", ok=ok, reason=reason)
-                        if not ok:
-                            print(f"  FAIL: {reason}. Release all buttons.", flush=True)
-                            log("failed", first=a, second=b, action=action, reason=reason)
-                            return 1
-                        previous = expected
-                    print("  PASS", flush=True)
-                    log("pair_pass", first=a, second=b)
-                log("complete", passed=len(pairs))
-                print(f"All {len(pairs)} ordered pairs passed.")
-                return 0
+                    if len(raw) == 8 and raw[0] == 1:
+                        log("resync_report", buttons=raw[1], raw=raw.hex(" "))
+
+            def recover():
+                log("recovery_start")
+                input("  Release ALL mouse buttons, then press Enter to continue: ")
+                drain_reports()
+                log("recovery_complete")
+
+            log("start", pairs=pairs)
+            try:
+                drain_reports()
+                return run_chord_pairs(pairs, read_report, log, recover)
             except (Exception, KeyboardInterrupt) as exc:
                 log("aborted", error=str(exc))
                 raise
