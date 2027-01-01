@@ -1,6 +1,6 @@
 # Hardware verification
 
-The first round of experiments established that additional button masks are stored by the EM06 and that individual presses transmit bits 5–7 over Bluetooth, despite the advertised padding. The next round should establish whether the complete configuration works.
+The first round of experiments established that additional button masks are stored by the EM06 and that individual presses transmit bits 5–7 over Bluetooth, despite the advertised padding. On 2027-01-01 the native CLI also verified all eight configuration writes and all eight physical button press/release mappings on the tested EM06. The next round should establish independent simultaneous holds.
 
 ## 1. Configuration
 
@@ -20,14 +20,21 @@ Connect via Bluetooth and run:
 sudo python3 em06-config.py verify
 ```
 
-Follow the prompts to press and release the specified physical buttons individually. If any test fails, record the expected and observed bitmasks (or whether there was no report). In particular check M1 and M7, whose address assignments are provisional.
+Follow the prompts to press and release the specified physical buttons individually. If any test fails, record the expected and observed bitmasks (or whether there was no report). The complete mapping was verified on the development device; repeat on other hardware or firmware revisions.
 
 ## 3. Multi-button and movement tests
 
-After individual mapping is established, use a raw Bluetooth report capture to test the following. These are manual experiments, not covered by the `verify` command yet.
+After individual mapping is established, run the automated read-only pair verifier:
 
-- Every unordered pair of buttons: hold the first, hold the second, release the first, release the second. Expect a sequence of one bit, two bits, one bit, zero.
-- Repeat with press and release order reversed.
+```sh
+sudo python3 em06-config.py verify-chords
+```
+
+This checks all 28 distinct pairs: hold the first, hold the second, release the first, release the second. Each pair must produce a sequence of one bit, two bits, one bit, zero. Run with `--both-orders` to additionally reverse the identities of the first and second button for each pair, or use `--pair M0 M7` to test one pair. The command stops at the first unexpected transition or timeout and saves raw mouse reports and step results as JSONL under `./logs/`.
+
+The new automated chord verifier is not yet hardware-tested. Additional manual experiments:
+
+- Test releasing the second button first (reverse release order without reversing press order).
 - Hold buttons 6–8 individually and roll the ball. Confirm that the button state remains asserted during movement.
 - Repeat with a conventional mouse button held with an additional one.
 - Test wheel and horizontal scroll concurrently with held buttons.
