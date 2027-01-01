@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -18,7 +19,7 @@ spec.loader.exec_module(em06)
 class FakeTransport:
     def __init__(self):
         self.profile_id = 2
-        self.tables = {p: bytearray(256) for p in range(1, 5)}
+        self.tables = {p: bytearray(256) for p in range(4)}
         for table in self.tables.values():
             for addr in em06.SLOTS:
                 table[addr:addr + 4] = bytes.fromhex("00 00 00 55")
@@ -257,9 +258,55 @@ class ProtocolTests(unittest.TestCase):
 
     def test_profile_prompt(self):
         with patch("builtins.input", return_value="3"):
+            self.assertEqual(em06.choose_profile(2), 2)
+        with patch("builtins.input", return_value="1"):
+            self.assertEqual(em06.choose_profile(2), 0)
+        with patch("builtins.input", return_value="4"):
             self.assertEqual(em06.choose_profile(2), 3)
         with patch("builtins.input", return_value=""):
             self.assertEqual(em06.choose_profile(3), 3)
+
+    def test_zero_based_wire_profile_ids(self):
+        transport = FakeTransport()
+        device = em06.EM06(transport)
+        self.assertEqual(em06.profile_label(device.profile()), "3 (device ID 2)")
+        device.activate_profile(0)
+        self.assertEqual(device.profile(), 0)
+        device.activate_profile(3)
+        self.assertEqual(device.profile(), 3)
+        with self.assertRaises(em06.ProtocolError):
+            device.activate_profile(4)
+        self.assertEqual(device.profile(), 3)
+        transport.profile_id = 4
+        with self.assertRaises(em06.ProtocolError):
+            device.profile()
+
+    def test_backup_versions_preserve_wire_profile_id(self):
+        device = em06.EM06(FakeTransport())
+        profile, table, records = em06.snapshot(device)
+        self.assertEqual(profile, 2)
+        with temporary_cwd():
+            backup = em06.save_backup(profile, table, records)
+            self.assertTrue(backup.name.endswith("em06-profile-3.json"))
+            data = json.loads(backup.read_text())
+            self.assertEqual((data["format"], data["profile"], data["profile_id"]),
+                             ("em06-config-v2", 3, 2))
+            self.assertEqual(em06.backup_profile_id(data), 2)
+            self.assertEqual(em06.load_backup(backup, 2), records)
+            with self.assertRaises(em06.ProtocolError):
+                em06.load_backup(backup, 1)
+            with self.assertRaises(em06.ProtocolError):
+                em06.backup_profile_id({**data, "profile": 2})
+            legacy = {**data, "format": "em06-config-v1", "profile": 2}
+            legacy.pop("profile_id")
+            legacy_path = Path("legacy.json")
+            legacy_path.write_text(json.dumps(legacy))
+            self.assertEqual(em06.backup_profile_id(legacy), 2)
+            self.assertEqual(em06.load_backup(legacy_path, 2), records)
+            with self.assertRaises(em06.ProtocolError):
+                em06.load_backup(legacy_path, 1)
+            with self.assertRaises(em06.ProtocolError):
+                em06.backup_profile_id({**legacy, "profile": 4})
 
     def test_backup_setup_restore_and_profile_isolation(self):
         transport = FakeTransport()
