@@ -70,7 +70,22 @@ sudo python3 em06-config.py verify-chords --swap-m3-m7 --conflicts --both-orders
 | M3 + M5 | 0x84 | PASS | FAIL |
 | M5 + M7 | 0x44 | FAIL | PASS |
 
-Mixed results would require further investigation. This is a controlled diagnostic, not a definitive identification of circuitry or firmware internals. The swap write, restoration, expected masks and focused pair generation have been simulator-tested; hardware results are pending. To revert, reconnect via USB and run ordinary `setup` on the same profile (or use the pre-swap backup).
+The swapped mapping was subsequently tested on hardware (2027-01-01). Four directed trials passed and four failed; the M0→M3 trial was repeated once with the same failure. The table below shows the reported states (hexadecimal), excluding recovery reports.
+
+| Press order | Expected combined mask | Report sequence | Result |
+| --- | --- | --- | --- |
+| M0, M3 | A0 | 20 → 80 | FAIL (both attempts) |
+| M3, M0 | A0 | 80 → 20 | FAIL |
+| M0, M7 | 60 | 20 → 60 → 40 → 00 | PASS |
+| M7, M0 | 60 | 40 → 60 → 20 → 00 | PASS |
+| M3, M5 | 84 | 80 → 84 → 04 → 00 | PASS |
+| M5, M3 | 84 | 04 → 84 → 80 → 00 | PASS |
+| M5, M7 | 44 | 04 → 40 | FAIL |
+| M7, M5 | 44 | 40 → 04 | FAIL |
+
+The results match the physical-switch hypothesis in all eight trials. In particular, both HID combinations that failed in the normal mapping (0x60 and 0x84) passed after the swap, and both combinations that previously passed (0xA0 and 0x44) now failed. The limitation follows the physical switches in these tests; whether it originates in electrical scanning or in firmware logic keyed to physical inputs remains unknown. This does not establish rollover of three or more simultaneous buttons, or exhaustively test alternative mappings.
+
+To revert, reconnect via USB and run ordinary `setup` on the same profile (or use the pre-swap backup). The swap and focused verifier were hardware-tested; restoration has been simulator-tested but hardware restoration is not yet confirmed.
 
 Additional manual experiments:
 
