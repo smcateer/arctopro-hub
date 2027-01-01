@@ -83,6 +83,23 @@ def assignment(button):
     r = bytes([1, 1 << (button - 1), 0])
     return r + bytes([(0x55 - sum(r)) & 0xff])
 
+def button_map(swap_m3_m7=False):
+    """Keep physical addresses fixed; exchange only the two HID assignments."""
+    if not swap_m3_m7:
+        return MAP
+    swaps = {"M3": 8, "M7": 7}
+    return [(key, name, addr, swaps.get(key, button)) for key, name, addr, button in MAP]
+
+def assignment_table(swap_m3_m7=False):
+    return {addr: assignment(button) for _, _, addr, button in button_map(swap_m3_m7)}
+
+def setup_records(current, swap_m3_m7=False):
+    desired = assignment_table(swap_m3_m7)
+    if swap_m3_m7 and current not in (assignment_table(), desired):
+        raise ProtocolError("Swap experiment requires the normal eight-button mapping first. "
+                            "Run setup without --swap-m3-m7, or restore the correct backup.")
+    return desired
+
 def valid_record(record):
     return len(record) == 4 and sum(record) % 256 == 0x55
 
@@ -334,15 +351,17 @@ def retry_prompt():
         print("  Enter r to retry, or press Enter to accept the failure.")
 
 
-def verify():
+def verify(swap_m3_m7=False):
     dev = unique_device(BT_ID)
     print(f"Bluetooth raw report reader: {dev}")
     print("For each key, press/release it once without holding any other button.")
     print("Each test has a 10-second timeout; failed tests can be retried.")
+    if swap_m3_m7:
+        print("Diagnostic mapping: M3=B8, M7=B7.")
     fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
     passed = True
     try:
-        for key, name, _, button in MAP:
+        for key, name, _, button in button_map(swap_m3_m7):
             attempt = 1
             while True:
                 for _ in range(128):
@@ -398,17 +417,22 @@ def verify():
         os.close(fd)
 
 
-def chord_pairs(pair=None, both_orders=False):
+def chord_pairs(pair=None, both_orders=False, conflicts=False):
     keys = [key for key, _, _, _ in MAP]
-    pairs = [tuple(pair)] if pair else list(combinations(keys, 2))
+    if pair and conflicts:
+        raise ValueError("Choose --pair or --conflicts, not both")
+    if conflicts:
+        pairs = [("M0", "M3"), ("M0", "M7"), ("M3", "M5"), ("M5", "M7")]
+    else:
+        pairs = [tuple(pair)] if pair else list(combinations(keys, 2))
     if any(a == b or a not in keys or b not in keys for a, b in pairs):
         raise ValueError("Choose two different physical buttons (M0–M7)")
     if both_orders:
         pairs = [ordered for a, b in pairs for ordered in ((a, b), (b, a))]
     return pairs
 
-def chord_steps(first, second):
-    masks = {key: 1 << (button - 1) for key, _, _, button in MAP}
+def chord_steps(first, second, swap_m3_m7=False):
+    masks = {key: 1 << (button - 1) for key, _, _, button in button_map(swap_m3_m7)}
     a, b = masks[first], masks[second]
     return [(f"Press {first}", a),
             (f"Press {second} while holding {first}", a | b),
@@ -433,10 +457,10 @@ def await_transition(read_report, previous, expected, record, timeout=10):
         return False, f"unexpected button state {state:08b}, expected {expected:08b}"
     return False, f"timed out waiting for {expected:08b}"
 
-def run_chord_attempt(a, b, read_report, log):
+def run_chord_attempt(a, b, read_report, log, swap_m3_m7=False):
     """Return failure details, or None if all four transitions pass."""
     previous = 0
-    for action, expected in chord_steps(a, b):
+    for action, expected in chord_steps(a, b, swap_m3_m7):
         print(f"  {action}: expect {expected:08b}", flush=True)
         log("step", action=action, expected=expected, previous=previous)
         def record(raw):
@@ -451,7 +475,7 @@ def run_chord_attempt(a, b, read_report, log):
     return None
 
 
-def run_chord_pairs(pairs, read_report, log, recover):
+def run_chord_pairs(pairs, read_report, log, recover, swap_m3_m7=False):
     """Run all pairs, offering a fresh attempt after every failure."""
     passed = 0
     failures = []
@@ -467,7 +491,7 @@ def run_chord_pairs(pairs, read_report, log, recover):
             def attempt_log(kind, **fields):
                 log(kind, index=index, attempt=attempt, **fields)
 
-            failure = run_chord_attempt(a, b, read_report, attempt_log)
+            failure = run_chord_attempt(a, b, read_report, attempt_log, swap_m3_m7)
             if failure is None:
                 passed += 1
                 passed_after_retry += attempt > 1
@@ -493,12 +517,14 @@ def run_chord_pairs(pairs, read_report, log, recover):
               f"{failure['action']} — {failure['reason']}")
     return 1 if failures else 0
 
-def verify_chords(pair=None, both_orders=False):
-    pairs = chord_pairs(pair, both_orders)
+def verify_chords(pair=None, both_orders=False, swap_m3_m7=False, conflicts=False):
+    pairs = chord_pairs(pair, both_orders, conflicts)
     dev = unique_device(BT_ID)
     print(f"Bluetooth raw report reader: {dev}")
     print(f"Testing {len(pairs)} ordered pair(s). Follow each press/release prompt.")
     print("This is read-only. After a failed attempt, retry or continue to the next pair.")
+    if swap_m3_m7:
+        print("Diagnostic mapping: M3=B8, M7=B7.")
     input("Release all mouse buttons, then press Enter to start: ")
     path = log_path("em06-chords.jsonl")
     fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
@@ -546,10 +572,11 @@ def verify_chords(pair=None, both_orders=False):
                 log("recovery_complete")
                 return retry
 
-            log("start", pairs=pairs)
+            log("start", pairs=pairs, swap_m3_m7=swap_m3_m7,
+                mapping={key: button for key, _, _, button in button_map(swap_m3_m7)})
             try:
                 drain_reports()
-                return run_chord_pairs(pairs, read_report, log, recover)
+                return run_chord_pairs(pairs, read_report, log, recover, swap_m3_m7)
             except (Exception, KeyboardInterrupt) as exc:
                 log("aborted", error=str(exc))
                 raise
@@ -563,20 +590,26 @@ def main():
     ap.add_argument("--debug", action="store_true", help="print raw configuration packets")
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("inspect", help="read and display active profile without writing")
-    sub.add_parser("setup", help="back up assignment table and configure eight independent buttons")
+    setup = sub.add_parser("setup", help="back up assignment table and configure eight mouse buttons")
     restore = sub.add_parser("restore", help="restore eight records from a previous setup backup")
     restore.add_argument("backup", type=Path)
-    sub.add_parser("verify", help="test all eight physical buttons over Bluetooth (read-only)")
+    verify_parser = sub.add_parser("verify", help="test all eight physical buttons over Bluetooth (read-only)")
     chords = sub.add_parser("verify-chords", help="test simultaneous button holds over Bluetooth (read-only)")
-    chords.add_argument("--pair", nargs=2, choices=[key for key, _, _, _ in MAP],
+    for parser in (setup, verify_parser, chords):
+        parser.add_argument("--swap-m3-m7", action="store_true",
+                            help="use the diagnostic mapping: M3=B8, M7=B7")
+    pair_selection = chords.add_mutually_exclusive_group()
+    pair_selection.add_argument("--pair", nargs=2, choices=[key for key, _, _, _ in MAP],
                         metavar=("FIRST", "SECOND"), help="test just these two physical buttons")
+    pair_selection.add_argument("--conflicts", action="store_true",
+                                help="test the four pairs relevant to the M3/M7 swap experiment")
     chords.add_argument("--both-orders", action="store_true",
                         help="also repeat each pair with the press order reversed")
     args = ap.parse_args()
     if args.command == "verify":
-        return verify()
+        return verify(args.swap_m3_m7)
     if args.command == "verify-chords":
-        return verify_chords(args.pair, args.both_orders)
+        return verify_chords(args.pair, args.both_orders, args.swap_m3_m7, args.conflicts)
     dev = unique_device(USB_ID, configuration=True)
     print(f"USB configuration interface: {dev}")
     t = HidTransport(dev, debug=args.debug)
@@ -609,8 +642,10 @@ def main():
             print_map(current)
             return 0
         if args.command == "setup":
-            desired = {a: assignment(b) for _, _, a, b in MAP}
+            desired = setup_records(current, args.swap_m3_m7)
             print_map(current, desired)
+            if args.swap_m3_m7:
+                print("Diagnostic mapping: swap M3 (B7 → B8) and M7 (B8 → B7).")
             print("This changes the active profile only.")
             print("Standard pointer actions stay in their usual physical positions. "
                   "Keep a spare pointer until the mapping is verified.")
@@ -632,7 +667,8 @@ def main():
                   f"sudo python3 em06-config.py restore {backup}", file=sys.stderr)
             raise
         print("All eight configuration records verified by readback.")
-        print("Switch to Bluetooth and run: sudo python3 em06-config.py verify")
+        verify_flag = " --swap-m3-m7" if args.command == "setup" and args.swap_m3_m7 else ""
+        print(f"Switch to Bluetooth and run: sudo python3 em06-config.py verify{verify_flag}")
         return 0
     finally:
         t.close()
