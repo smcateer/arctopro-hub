@@ -19,14 +19,16 @@ BT_ID = "0005:000025A7:0000FA67"
 CONFIG_COLLECTION = bytes.fromhex("06 02 ff 09 02 a1 01 85 08")
 REPORT_ID = 8
 # M1/M7 address assignment in particular is provisional until physical verification.
+# Preserve ordinary pointer behaviour when used without the Kyria dongle.
+# Assign undocumented bits only to the three remaining physical switches.
 MAP = [
-    ("M0", "DPI",         0x68, 1),
-    ("M1", "Forward",     0x70, 2),
-    ("M2", "Back",        0x6c, 3),
-    ("M3", "Drag-scroll", 0x80, 4),
-    ("M4", "Right",       0x64, 5),
-    ("M5", "Middle",      0x8c, 6),
-    ("M6", "Left",        0x60, 7),
+    ("M0", "DPI",         0x68, 6),
+    ("M1", "Forward",     0x70, 5),
+    ("M2", "Back",        0x6c, 4),
+    ("M3", "Drag-scroll", 0x80, 7),
+    ("M4", "Right",       0x64, 2),
+    ("M5", "Middle",      0x8c, 3),
+    ("M6", "Left",        0x60, 1),
     ("M7", "Side",        0x74, 8),
 ]
 SLOTS = {a for _, _, a, _ in MAP}
@@ -407,7 +409,8 @@ def main():
             desired = {a: assignment(b) for _, _, a, b in MAP}
             print_map(current, desired)
             print("M1/M7 addresses are provisional. This changes the active profile only.")
-            print("Normal left/right actions move to M0/M1; keep a spare pointer available.")
+            print("Standard pointer actions stay in their usual physical positions. "
+                  "Keep a spare pointer until the mapping is verified.")
         else:
             desired = load_backup(args.backup, profile)
             print_map(current)
