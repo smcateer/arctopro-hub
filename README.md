@@ -85,7 +85,7 @@ For a specific pair or both press orders:
 sudo python3 em06-config.py verify-chords --pair M0 M7 --both-orders
 ```
 
-A complete hardware run passed 26 of 28 distinct pairs (including M0+M7 after retry). M0+M3 and M5+M7 failed: the first button's bit disappeared when the second was pressed. Earlier testing also observed the M0+M3 failure in reverse press order. Other reverse press orders remain untested.
+A complete hardware run passed 26 of 28 distinct pairs (including M0+M7 after retry). M0+M3 and M5+M7 failed in both press orders: the second button is not reported while the first is physically held, but appears when the first is released. Other reverse press orders remain untested.
 
 ## Restore
 
