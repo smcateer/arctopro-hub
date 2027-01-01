@@ -136,6 +136,7 @@ class ProtocolTests(unittest.TestCase):
             events.append((kind, fields))
         def recover():
             log("recovered")
+            return False
         with contextlib.redirect_stdout(io.StringIO()) as out:
             status = em06.run_chord_pairs(pairs, read_report, log, recover)
         self.assertEqual(status, 1)
@@ -157,7 +158,61 @@ class ProtocolTests(unittest.TestCase):
                                           lambda kind, **fields: events.append((kind, fields)),
                                           lambda: self.fail("Unexpected recovery"))
         self.assertEqual(status, 0)
-        self.assertEqual(events[-1], ("complete", dict(passed=1, failed=0, total=1, failures=[])))
+        self.assertEqual(events[-1], ("complete", dict(passed=1, failed=0, total=1, failures=[],
+                                                       retries=0, passed_after_retry=0)))
+
+    def test_chord_suite_retry_restarts_pair_and_retains_failed_attempts(self):
+        pairs = [("M0", "M7"), ("M1", "M2")]
+        states = iter([0x20, 0x80,             # wrong chord
+                       0x20, None,             # timeout on retry
+                       0x20, 0xa0, 0x80, 0,   # second retry passes
+                       0x10, 0x18, 0x08, 0])  # next pair passes
+        def read_report(deadline):
+            state = next(states)
+            return None if state is None else bytes([1, state, 0, 0, 0, 0, 0, 0])
+        events = []
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            status = em06.run_chord_pairs(pairs, read_report,
+                                          lambda kind, **fields: events.append((kind, fields)),
+                                          lambda: True)
+        self.assertEqual(status, 0)
+        self.assertEqual([(e[1]["index"], e[1]["attempt"]) for e in events if e[0] == "pair"],
+                         [(1, 1), (1, 2), (1, 3), (2, 1)])
+        self.assertEqual([e[1]["attempt"] for e in events if e[0] == "failed"], [1, 2])
+        self.assertEqual([e[1]["retry"] for e in events if e[0] == "decision"], [True, True])
+        self.assertEqual(events[-1], ("complete", dict(passed=2, failed=0, total=2, failures=[],
+                                                       retries=2, passed_after_retry=1)))
+        self.assertIn("PASS (attempt 3)", out.getvalue())
+
+    def test_retry_prompt(self):
+        with contextlib.redirect_stdout(io.StringIO()), patch("builtins.input", side_effect=["oops", "R"]):
+            self.assertTrue(em06.retry_prompt())
+        with patch("builtins.input", return_value=""):
+            self.assertFalse(em06.retry_prompt())
+
+    def test_individual_mapping_can_retry_timeout(self):
+        # No reports queued at the start of either attempt, then timeout / pass.
+        states = [None, 0x20, 0]
+        def ready(read, write, errors, timeout):
+            if timeout == 0:
+                return [], [], []
+            if states[0] is None:
+                states.pop(0)
+                return [], [], []
+            return read, [], []
+        def read_report(fd, size):
+            return bytes([1, states.pop(0), 0, 0, 0, 0, 0, 0])
+        with (patch.object(em06, "MAP", em06.MAP[:1]),
+              patch.object(em06, "unique_device", return_value="/dev/hidraw0"),
+              patch.object(em06.os, "open", return_value=3),
+              patch.object(em06.os, "close"),
+              patch.object(em06.os, "read", side_effect=read_report),
+              patch.object(em06.select, "select", side_effect=ready),
+              patch.object(em06, "retry_prompt", return_value=True) as retry,
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            self.assertEqual(em06.verify(), 0)
+        retry.assert_called_once()
+        self.assertIn("PASS (attempt 2)", out.getvalue())
 
     def test_profile_prompt(self):
         with patch("builtins.input", return_value="3"):
