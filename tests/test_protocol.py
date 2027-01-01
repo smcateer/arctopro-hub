@@ -88,10 +88,20 @@ class ProtocolTests(unittest.TestCase):
             em06.assignment(9)
 
     def test_mapping(self):
-        self.assertEqual([(key, button) for key, _, _, button in em06.MAP],
+        self.assertEqual([(key, button) for key, _, button in em06.MAP],
                          list(zip([f"M{i}" for i in range(8)], [6, 5, 4, 7, 2, 3, 1, 8])))
-        self.assertEqual({button for _, _, _, button in em06.MAP}, set(range(1, 9)))
+        self.assertEqual({button for _, _, button in em06.MAP}, set(range(1, 9)))
         self.assertEqual(len(em06.SLOTS), 8)
+
+    def test_print_map_uses_only_m_identifiers(self):
+        baseline = {addr: em06.assignment(1) for addr in em06.SLOTS}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            em06.print_map(baseline, em06.assignment_table())
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[1].split(), ["Key", "Address", "Current", "record", "Current", "action", "Target"])
+        self.assertEqual([line.split()[0] for line in lines[2:10]], [f"M{i}" for i in range(8)])
+        self.assertIn("M0   0x0068", lines[2])
+        self.assertNotIn("DPI", out.getvalue())
 
     def test_swap_changes_only_two_known_records_and_restores(self):
         normal = em06.assignment_table()
@@ -255,6 +265,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(em06.verify(), 0)
         retry.assert_called_once()
         self.assertIn("PASS (attempt 2)", out.getvalue())
+        self.assertIn("Press/release M0: expect 00100000", out.getvalue())
 
     def test_profile_prompt(self):
         with patch("builtins.input", return_value="3"):
@@ -315,7 +326,7 @@ class ProtocolTests(unittest.TestCase):
         device.activate_profile(3)
         self.assertEqual(device.profile(), 3)
         profile, table, records = em06.snapshot(device)
-        desired = {a: em06.assignment(b) for _, _, a, b in em06.MAP}
+        desired = {a: em06.assignment(b) for _, a, b in em06.MAP}
         with temporary_cwd():
             backup = em06.save_backup(profile, table, records)
             em06.apply(device, desired, profile)
