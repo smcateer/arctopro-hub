@@ -44,22 +44,22 @@ For the Kyria setup, profile 2 can be kept as the existing configuration and pro
 
 ## Button numbering
 
-Physical buttons are labelled M0–M7 in order around the trackball, starting with the DPI button, with the side button last. The intention is that M*n* sets bit *n* of the HID mouse button byte.
+Physical buttons are labelled M0–M7 in order around the trackball, starting with the DPI button, with the side button last. The ordinary mouse buttons retain their conventional HID assignments so this profile can be used without the Kyria dongle. DPI, drag-scroll and the side button use the newly discovered bits.
 
 | Physical key | Conventional function | Configuration address | HID button | Mask |
 | --- | --- | --- | --- | --- |
-| M0 | DPI | `0x0068` | 1 | `0x01` |
-| M1 | Forward | `0x0070` | 2 | `0x02` |
-| M2 | Back | `0x006C` | 3 | `0x04` |
-| M3 | Drag-scroll | `0x0080` | 4 | `0x08` |
-| M4 | Right | `0x0064` | 5 | `0x10` |
-| M5 | Middle | `0x008C` | 6 | `0x20` |
-| M6 | Left | `0x0060` | 7 | `0x40` |
+| M0 | DPI | `0x0068` | 6 | `0x20` |
+| M1 | Forward | `0x0070` | 5 | `0x10` |
+| M2 | Back | `0x006C` | 4 | `0x08` |
+| M3 | Drag-scroll | `0x0080` | 7 | `0x40` |
+| M4 | Right | `0x0064` | 2 | `0x02` |
+| M5 | Middle | `0x008C` | 3 | `0x04` |
+| M6 | Left | `0x0060` | 1 | `0x01` |
 | M7 | Side | `0x0074` | 8 | `0x80` |
 
 **The physical-address associations are inferred, especially M1/M7.** The verification step is intended to establish them on the actual hardware.
 
-This profile intentionally rearranges conventional mouse actions. A normal OS will interpret M0 as left click and M1 as right click, and buttons 6–8 may be ignored entirely. Use another profile or another pointer for normal navigation until the Kyria's decoder is updated.
+A normal OS can still use the trackball for movement, left/right/middle click, back and forward (subject to physical-address verification). The former DPI, drag-scroll and side functions instead transmit buttons 6–8, which a standard HID parser may ignore. The Kyria dongle can interpret these bits independently once its decoder is updated.
 
 ## Verify over Bluetooth
 
