@@ -19,6 +19,7 @@ BT_ID = "0005:000025A7:0000FA67"
 # Exact vendor report collection from the observed USB descriptor.
 CONFIG_COLLECTION = bytes.fromhex("06 02 ff 09 02 a1 01 85 08")
 REPORT_ID = 8
+PROFILE_IDS = range(4)  # Wire identifiers 0–3; Hub labels 1–4.
 # Physical addresses verified in an end-to-end USB setup / Bluetooth input test.
 # Keep the readback and verification checks for other devices and revisions.
 # Preserve ordinary pointer behaviour when used without the Kyria dongle.
@@ -37,6 +38,11 @@ SLOTS = {a for _, _, a, _ in MAP}
 
 class ProtocolError(RuntimeError):
     pass
+
+def profile_label(profile_id):
+    if type(profile_id) is not int or profile_id not in PROFILE_IDS:
+        raise ProtocolError(f"Unrecognised profile identifier: {profile_id!r}")
+    return f"{profile_id + 1} (device ID {profile_id})"
 
 def find_devices(hid_id, configuration=False):
     found = []
@@ -165,12 +171,12 @@ class EM06:
             raise ProtocolError(f"EM06 is not reporting online (status {r.hex()}).")
     def profile(self):
         r = self.query(0x0e, reply_length=1)
-        if len(r) != 1 or r[0] not in (0, 1, 2, 3, 4):
+        if len(r) != 1 or r[0] not in PROFILE_IDS:
             raise ProtocolError(f"Unrecognised active profile: {r.hex()}")
         return r[0]
     def activate_profile(self, target):
-        if target not in (1, 2, 3, 4):
-            raise ProtocolError("Choose profile 1–4")
+        # Internal callers always use the raw device identifier.
+        profile_label(target)
         for attempt in range(3):
             self.online()
             if self.profile() == target:
@@ -203,6 +209,7 @@ class EM06:
             raise ProtocolError(f"Invalid record checksum at 0x{addr:04x}: {r.hex(' ')}")
         return r
     def write_slot(self, addr, record, profile):
+        profile_label(profile)
         if addr not in SLOTS or not valid_record(record):
             raise ProtocolError("Refusing write outside allowlisted slots or bad checksum")
         for attempt in range(3):
@@ -290,9 +297,11 @@ def log_path(suffix):
     return logs_folder() / f"{stamp}-{suffix}"
 
 def save_backup(profile, table, records):
-    path = log_path(f"em06-profile-{profile}.json")
+    profile_label(profile)
+    path = log_path(f"em06-profile-{profile + 1}.json")
     payload = {
-        "format": "em06-config-v1", "usb_id": USB_ID, "profile": profile,
+        "format": "em06-config-v2", "usb_id": USB_ID,
+        "profile": profile + 1, "profile_id": profile,
         "table_0000_00ff": table.hex(),
         "records": {f"0x{a:04x}": r.hex() for a, r in sorted(records.items())},
     }
@@ -306,11 +315,27 @@ def save_backup(profile, table, records):
     print(f"Backup saved: {path}")
     return path
 
+def backup_profile_id(b):
+    if b.get("usb_id") != USB_ID:
+        raise ProtocolError("Backup device differs from current device")
+    if b.get("format") == "em06-config-v1":
+        # Historical files stored the raw ID in the profile field, despite
+        # displaying it as a Hub number. Never subtract one from these files.
+        profile = b.get("profile")
+        profile_label(profile)
+        return profile
+    if b.get("format") == "em06-config-v2":
+        profile = b.get("profile_id")
+        profile_label(profile)
+        if type(b.get("profile")) is not int or b["profile"] != profile + 1:
+            raise ProtocolError("Backup profile number does not match its device ID")
+        return profile
+    raise ProtocolError("Unrecognised backup format")
+
 def load_backup(path, profile):
     with open(path, encoding="utf-8") as f:
         b = json.load(f)
-    if (b.get("format") != "em06-config-v1" or b.get("usb_id") != USB_ID
-            or b.get("profile") != profile):
+    if backup_profile_id(b) != profile:
         raise ProtocolError("Backup format/device/profile differs from current device")
     records = {int(a, 16): bytes.fromhex(r) for a, r in b["records"].items()}
     if set(records) != SLOTS or not all(valid_record(r) for r in records.values()):
@@ -324,13 +349,13 @@ def confirm(prompt):
     return input(prompt + " [y/N] ").strip().lower() in {"y", "yes"}
 
 def choose_profile(active):
+    profile_label(active)
     while True:
-        label = f" [{active}]" if active in (1, 2, 3, 4) else ""
-        reply = input(f"Which onboard profile should be activated (1–4)?{label} ").strip()
-        if not reply and active in (1, 2, 3, 4):
+        reply = input(f"Which Hub profile should be activated (1–4)? [{active + 1}] ").strip()
+        if not reply:
             return active
         if reply in ("1", "2", "3", "4"):
-            return int(reply)
+            return int(reply) - 1
         print("Enter 1, 2, 3 or 4; Ctrl+C cancels.")
 
 def apply(e, records, profile):
@@ -617,19 +642,19 @@ def main():
         e = EM06(t)
         e.online()
         active = e.profile()
-        print(f"Current active profile: {active}")
+        print(f"Current active profile: {profile_label(active)}")
         target = active
         if args.command == "setup":
             target = choose_profile(active)
         elif args.command == "restore":
             with args.backup.open(encoding="utf-8") as f:
                 backup_info = json.load(f)
-            target = backup_info.get("profile")
-            if target not in (1, 2, 3, 4):
-                raise ProtocolError("Invalid profile in backup")
+            target = backup_profile_id(backup_info)
+            if backup_info.get("format") == "em06-config-v1":
+                print(f"Legacy backup: stored raw device ID {target} refers to Hub profile {target + 1}.")
             # Validate the backup before switching profiles.
             load_backup(args.backup, target)
-            if target != active and not confirm(f"Activate profile {target} for restoration?"):
+            if target != active and not confirm(f"Activate profile {profile_label(target)} for restoration?"):
                 print("Cancelled; no configuration written.")
                 return 0
         if target != active:
@@ -637,7 +662,7 @@ def main():
         profile, table, current = snapshot(e)
         if profile != target:
             raise ProtocolError("Unexpected active profile; no assignments written")
-        print(f"Active profile identifier: {profile}")
+        print(f"Active profile: {profile_label(profile)}")
         if args.command == "inspect":
             print_map(current)
             return 0
