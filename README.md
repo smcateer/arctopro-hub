@@ -134,7 +134,7 @@ sudo python3 em06-config.py verify --standard-buttons
 sudo python3 em06-config.py verify-chords --standard-buttons
 ```
 
-Keep the terminal focused and do not hold any non-requested keys. The two logs identify the expected mapping and transport. USB detection requires the observed EM06 VID/PID and mouse report collection, excluding the keyboard collection; wired and receiver modes both appear as USB, so record which connection was actually used. The USB input reader has been simulator-tested against the captured report descriptor, but needs hardware verification. On completion, reconnect via USB and run ordinary `setup` on the same profile, or use the backup, to restore the unique eight-button mapping.
+Keep the terminal focused and do not hold any non-requested keys. The two logs identify the expected mapping and transport. USB detection requires the observed EM06 VID/PID and mouse report collection, excluding the keyboard collection; wired and receiver modes both appear as USB, so record which connection was actually used. The USB input reader has been verified in the standard-button experiment. Both USB receiver and Bluetooth runs reproduced the same two physical-switch conflicts in both press orders, with the other two diagnostic pairs passing. On completion, reconnect via USB and run ordinary `setup` on the same profile, or use the backup, to restore the unique eight-button mapping.
 
 ## Restore
 
