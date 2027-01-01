@@ -44,22 +44,22 @@ The eight-button mapping was verified on Hub profile 3 (device ID 2) of the deve
 
 ## Button numbering
 
-Physical buttons are labelled M0–M7 in order around the trackball, starting with the DPI button, with the side button last. The ordinary mouse buttons retain their conventional HID assignments so this profile can be used without the Kyria dongle. DPI, drag-scroll and the side button use the newly discovered bits.
+The EM06 switches are unmarked. M0–M7 are the experimental identifiers assigned to their positions, independent of their configured functions. The normal mapping preserves the primary pointer actions (M6 = B1, M4 = B2, M5 = B3) for use without the Kyria dongle.
 
-| Physical key | Conventional function | Configuration address | HID button | Mask |
-| --- | --- | --- | --- | --- |
-| M0 | DPI | `0x0068` | 6 | `0x20` |
-| M1 | Forward | `0x0070` | 5 | `0x10` |
-| M2 | Back | `0x006C` | 4 | `0x08` |
-| M3 | Drag-scroll | `0x0080` | 7 | `0x40` |
-| M4 | Right | `0x0064` | 2 | `0x02` |
-| M5 | Middle | `0x008C` | 3 | `0x04` |
-| M6 | Left | `0x0060` | 1 | `0x01` |
-| M7 | Side | `0x0074` | 8 | `0x80` |
+| Key | Configuration address | HID button | Mask |
+| --- | --- | --- | --- |
+| M0 | `0x0068` | 6 | `0x20` |
+| M1 | `0x0070` | 5 | `0x10` |
+| M2 | `0x006C` | 4 | `0x08` |
+| M3 | `0x0080` | 7 | `0x40` |
+| M4 | `0x0064` | 2 | `0x02` |
+| M5 | `0x008C` | 3 | `0x04` |
+| M6 | `0x0060` | 1 | `0x01` |
+| M7 | `0x0074` | 8 | `0x80` |
 
 All eight physical-address assignments in this table passed the hardware verification on the tested EM06. Run the verification step on your device, particularly if its firmware or hardware revision differs.
 
-A normal OS can still use the trackball for movement, left/right/middle click, back and forward (assuming the same physical mapping). The former DPI, drag-scroll and side functions instead transmit buttons 6–8, which a standard HID parser may ignore. The Kyria dongle can interpret these bits independently once its decoder is updated.
+A normal OS can still use the trackball for movement, left/right/middle click, back and forward (assuming the same physical mapping). M0, M3 and M7 transmit buttons 6–8, which a standard HID parser may ignore. The Kyria dongle can interpret these bits independently once its decoder is updated.
 
 ## Verify over Bluetooth
 
