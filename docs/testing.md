@@ -37,6 +37,6 @@ The aim is to reproduce the earlier tests comparing mouse and keyboard emulation
 
 ## 4. Kyria integration
 
-The Kyria BLE host needs an EM06-specific decoder path that accepts the entire mouse button byte rather than masking the descriptor-defined five bits. Map bit *n* to physical address M*n* and generate transitions from previous state to new state.
+The Kyria BLE host needs an EM06-specific decoder path that accepts the entire mouse button byte rather than masking the descriptor-defined five bits. Map each bit to its physical address using the assignment table in the README (the bit number is not the physical M-number), and generate transitions from previous state to new state.
 
 Preserve simultaneous state and do not conflate wheel, pointer or keyboard reports with the mouse button byte. Verify the modified dongle behaviour using the unified-input test suite.
