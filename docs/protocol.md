@@ -168,7 +168,7 @@ The operator subsequently assigned left click (B1) to all eight keys through Hub
 ## Unverified details
 
 - Individual buttons and pairwise holds have been tested; see testing.md for the two physical-switch rollover conflicts and controlled swap results. Movement under held buttons and higher-order chords remain unverified.
-- Support for upper button bits through wired USB and the proprietary 2.4 GHz radio link has not been established.
+- USB receiver and Bluetooth input were compared with standard B1–B5 assignments; both reproduce the same physical-switch conflicts. Transmission of the upper three bits through wired USB or the proprietary 2.4 GHz link remains unverified.
 - How the manufacturer internally stores or represents button state is not known.
 - The Linux hidraw write path and all eight USB configuration records have been hardware-tested. Native profile switching and restoration have been tested in the simulator, not yet on the device.
 - Raw profile identifiers 1 and 2 were observed during capture; the operator identified raw 2 as Hub profile 3. The CLI assumes zero-based wire IDs 0–3 for Hub labels 1–4; the endpoint IDs and native activation require hardware verification. Actual activation is verified before writing.
