@@ -42,7 +42,14 @@ Initial Bluetooth chord observations on profile 2 (2027-01-01):
 | M3, M0 | 40 → 20 (expected 60) | FAIL |
 | M0, M7 | 20 → A0 → 80 → 00 | PASS |
 
-The M0/M3 failures suggest a conflict in both press orders, assuming both switches were physically held. M0/M7 demonstrates simultaneous assertion of two undocumented bits. The cause and extent of the conflict are not established. Full pair coverage and the revised verifier's recovery procedure still need hardware testing.
+The M0/M3 failures suggest a conflict in both press orders, assuming both switches were physically held. M0/M7 demonstrates simultaneous assertion of two undocumented bits. The cause and extent of the conflict are not established. The subsequent complete run of the revised verifier (2027-01-01, profile 2, direct Bluetooth) tested all 28 distinct pairs with the lower M-number pressed first and released first. It recorded 26 passes and two final failures, with two retries. The M0+M7 first attempt produced an unexpected 0xA0 when releasing M7 (expected 0x00), then passed on retry; M5+M7 failed on both attempts.
+
+| Failed pair | First press | Expected combined mask | Actual second press |
+| --- | --- | --- | --- |
+| M0 (DPI), M3 (drag-scroll) | 0x20 | 0x60 | 0x40 |
+| M5 (middle), M7 (side) | 0x04 | 0x84 | 0x80 |
+
+All other pairs passed in the tested order. These observations also verify that the retry/continuation procedure runs to completion on hardware. Confirm both switches are physically held (use two hands if necessary), and test M7 then M5 before attributing the failures to firmware rather than switch placement or physical actuation. The complete reverse-order matrix is still untested.
 
 Additional manual experiments:
 
