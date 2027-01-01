@@ -24,17 +24,18 @@ PROFILE_IDS = range(4)  # Wire identifiers 0–3; Hub labels 1–4.
 # Keep the readback and verification checks for other devices and revisions.
 # Preserve ordinary pointer behaviour when used without the Kyria dongle.
 # Assign undocumented bits only to the three remaining physical switches.
+# Unmarked switches are identified only by their M0–M7 addresses.
 MAP = [
-    ("M0", "DPI",         0x68, 6),
-    ("M1", "Forward",     0x70, 5),
-    ("M2", "Back",        0x6c, 4),
-    ("M3", "Drag-scroll", 0x80, 7),
-    ("M4", "Right",       0x64, 2),
-    ("M5", "Middle",      0x8c, 3),
-    ("M6", "Left",        0x60, 1),
-    ("M7", "Side",        0x74, 8),
+    ("M0", 0x68, 6),
+    ("M1", 0x70, 5),
+    ("M2", 0x6c, 4),
+    ("M3", 0x80, 7),
+    ("M4", 0x64, 2),
+    ("M5", 0x8c, 3),
+    ("M6", 0x60, 1),
+    ("M7", 0x74, 8),
 ]
-SLOTS = {a for _, _, a, _ in MAP}
+SLOTS = {a for _, a, _ in MAP}
 
 class ProtocolError(RuntimeError):
     pass
@@ -94,10 +95,10 @@ def button_map(swap_m3_m7=False):
     if not swap_m3_m7:
         return MAP
     swaps = {"M3": 8, "M7": 7}
-    return [(key, name, addr, swaps.get(key, button)) for key, name, addr, button in MAP]
+    return [(key, addr, swaps.get(key, button)) for key, addr, button in MAP]
 
 def assignment_table(swap_m3_m7=False):
-    return {addr: assignment(button) for _, _, addr, button in button_map(swap_m3_m7)}
+    return {addr: assignment(button) for _, addr, button in button_map(swap_m3_m7)}
 
 def setup_records(current, swap_m3_m7=False):
     desired = assignment_table(swap_m3_m7)
@@ -265,12 +266,12 @@ def snapshot(e):
     return p, table, table_records(table)
 
 def print_map(records, desired=None):
-    print("Physical mapping (verify after setup)")
-    print("Key  Physical       Address  Current record  Current action        Target")
-    for key, name, a, b in MAP:
+    print("Button assignments (verify after setup)")
+    print("Key  Address  Current record  Current action        Target")
+    for key, a, _ in MAP:
         r = records[a]
         target = f"B{desired[a][1].bit_length()}" if desired and a in desired else "-"
-        print(f"{key:4} {name:14} 0x{a:04x}   {r.hex(' '):14}  {describe(r):20}  {target}")
+        print(f"{key:4} 0x{a:04x}   {r.hex(' '):14}  {describe(r):20}  {target}")
     print()
 
 def user_ownership(fd_or_path):
@@ -360,7 +361,7 @@ def choose_profile(active):
 
 def apply(e, records, profile):
     # Keep normal left/right controls until last, and don't rewrite unchanged records.
-    ordered = [a for _, _, a, _ in MAP if a not in (0x60, 0x64)] + [0x64, 0x60]
+    ordered = [a for _, a, _ in MAP if a not in (0x60, 0x64)] + [0x64, 0x60]
     for a in ordered:
         e.write_slot(a, records[a], profile)
         print(f"0x{a:04x}: verified {records[a].hex(' ')}", flush=True)
@@ -386,7 +387,7 @@ def verify(swap_m3_m7=False):
     fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
     passed = True
     try:
-        for key, name, _, button in button_map(swap_m3_m7):
+        for key, _, button in button_map(swap_m3_m7):
             attempt = 1
             while True:
                 for _ in range(128):
@@ -400,7 +401,7 @@ def verify(swap_m3_m7=False):
                         raise ProtocolError("Bluetooth device disconnected")
                 expected = 1 << (button - 1)
                 suffix = f" (attempt {attempt})" if attempt > 1 else ""
-                print(f"Press/release {key} ({name}): expect {expected:08b}{suffix}", flush=True)
+                print(f"Press/release {key}: expect {expected:08b}{suffix}", flush=True)
                 deadline = time.monotonic() + 10
                 seen_press = False
                 unexpected = False
@@ -443,7 +444,7 @@ def verify(swap_m3_m7=False):
 
 
 def chord_pairs(pair=None, both_orders=False, conflicts=False):
-    keys = [key for key, _, _, _ in MAP]
+    keys = [key for key, _, _ in MAP]
     if pair and conflicts:
         raise ValueError("Choose --pair or --conflicts, not both")
     if conflicts:
@@ -457,7 +458,7 @@ def chord_pairs(pair=None, both_orders=False, conflicts=False):
     return pairs
 
 def chord_steps(first, second, swap_m3_m7=False):
-    masks = {key: 1 << (button - 1) for key, _, _, button in button_map(swap_m3_m7)}
+    masks = {key: 1 << (button - 1) for key, _, button in button_map(swap_m3_m7)}
     a, b = masks[first], masks[second]
     return [(f"Press {first}", a),
             (f"Press {second} while holding {first}", a | b),
@@ -598,7 +599,7 @@ def verify_chords(pair=None, both_orders=False, swap_m3_m7=False, conflicts=Fals
                 return retry
 
             log("start", pairs=pairs, swap_m3_m7=swap_m3_m7,
-                mapping={key: button for key, _, _, button in button_map(swap_m3_m7)})
+                mapping={key: button for key, _, button in button_map(swap_m3_m7)})
             try:
                 drain_reports()
                 return run_chord_pairs(pairs, read_report, log, recover, swap_m3_m7)
@@ -624,7 +625,7 @@ def main():
         parser.add_argument("--swap-m3-m7", action="store_true",
                             help="use the diagnostic mapping: M3=B8, M7=B7")
     pair_selection = chords.add_mutually_exclusive_group()
-    pair_selection.add_argument("--pair", nargs=2, choices=[key for key, _, _, _ in MAP],
+    pair_selection.add_argument("--pair", nargs=2, choices=[key for key, _, _ in MAP],
                         metavar=("FIRST", "SECOND"), help="test just these two physical buttons")
     pair_selection.add_argument("--conflicts", action="store_true",
                                 help="test the four pairs relevant to the M3/M7 swap experiment")
@@ -672,7 +673,7 @@ def main():
             if args.swap_m3_m7:
                 print("Diagnostic mapping: swap M3 (B7 → B8) and M7 (B8 → B7).")
             print("This changes the active profile only.")
-            print("Standard pointer actions stay in their usual physical positions. "
+            print("The usual primary pointer assignments are preserved (M6=B1, M4=B2, M5=B3). "
                   "Keep a spare pointer until the mapping is verified.")
         else:
             desired = load_backup(args.backup, profile)
