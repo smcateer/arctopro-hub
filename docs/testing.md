@@ -124,7 +124,20 @@ Use the same profile and normal starting mapping as the baseline. Set up a tempo
 3. Retain both logs (the start record identifies USB vs Bluetooth and the expected mapping).
 4. Restore the normal unique eight-button mapping using ordinary `setup` on the same profile.
 
-The standard-button chord mode defaults to the same four diagnostic pairs in both press orders. Using identical expected masks on both transports eliminates the nonstandard padding-bit representation as a variable. If the original physical conflicts persist on both transports, this supports shared switch-handling logic or scanning before transport-specific reporting; a transport difference would warrant investigation of the respective reporting path. The USB input reader is based on the captured descriptor; actual USB input and the standard-button mapping have not yet been hardware-tested.
+The standard-button chord mode defaults to the same four diagnostic pairs in both press orders. Using identical expected masks on both transports eliminates the nonstandard padding-bit representation as a variable. If the original physical conflicts persist on both transports, this supports shared switch-handling logic or scanning before transport-specific reporting; a transport difference would warrant investigation of the respective reporting path. The USB input reader is based on the captured descriptor. The standard-button mapping was tested on the device on 2027-01-01, first on the USB receiver and then via direct Bluetooth, with identical results. Both runs completed four passes and four failures without retries. The observed changing button masks were:
+
+| Press order | Expected combined mask | USB receiver | Bluetooth | Result on both |
+| --- | --- | --- | --- | --- |
+| M0, M3 | 0x18 | 08 → 10 | 08 → 10 | FAIL |
+| M3, M0 | 0x18 | 10 → 08 | 10 → 08 | FAIL |
+| M0, M7 | 0x0A | 08 → 0A → 02 → 00 | 08 → 0A → 02 → 00 | PASS |
+| M7, M0 | 0x0A | 02 → 0A → 08 → 00 | 02 → 0A → 08 → 00 | PASS |
+| M3, M5 | 0x14 | 10 → 14 → 04 → 00 | 10 → 14 → 04 → 00 | PASS |
+| M5, M3 | 0x14 | 04 → 14 → 10 → 00 | 04 → 14 → 10 → 00 | PASS |
+| M5, M7 | 0x06 | 04 → 02 | 04 → 02 | FAIL |
+| M7, M5 | 0x06 | 02 → 04 | 02 → 04 | FAIL |
+
+The first USB trial also included an unchanged 00 report. Results reproduce the original two incompatible physical pairs without using the undocumented bits. Taken together, the swap, assignment-history control and two-transport control strongly support an internal physical-input handling limitation shared by both transports. The specific electrical or firmware cause remains unverified.
 
 Additional manual experiments:
 
