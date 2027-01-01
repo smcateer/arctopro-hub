@@ -6,7 +6,7 @@ The first round of experiments established that additional button masks are stor
 
 1. Keep an existing profile unchanged and use a spare profile for the test.
 2. Close the vendor Hub. Connect the configuration interface via USB.
-3. Run `sudo python3 em06-config.py inspect`; check that it identifies the expected device and active profile.
+3. Run `sudo python3 em06-config.py inspect`; check that it identifies the expected device and Hub profile. The command displays the raw device ID alongside the one-based Hub number. Earlier CLI versions showed the raw ID alone; their reported profile 2 was actually Hub profile 3.
 4. Run `sudo python3 em06-config.py setup`, select the spare profile, review the assignments and confirm.
 5. Retain the generated backup path. Check that all eight records report verified readback.
 
@@ -32,7 +32,7 @@ sudo python3 em06-config.py verify-chords
 
 This checks all 28 distinct pairs: hold the first, hold the second, release the first, release the second. Each pair must produce a sequence of one bit, two bits, one bit, zero. Run with `--both-orders` to additionally reverse the identities of the first and second button for each pair, or use `--pair M0 M7` to test one pair. On an unexpected transition or 10-second timeout, the command records the failed attempt and skips its remaining steps. Release all buttons and enter `r` to restart that pair from its first press, or press Enter to accept the failure and proceed to the next pair. The command drains queued release reports before the next attempt. Every attempt, raw report, step result, recovery report and retry decision is saved as JSONL under `./logs/`. The final summary counts each pair once and reports retries, passes after retry and accepted failures. A completed suite returns status 1 if any pair remains failed.
 
-Initial Bluetooth chord observations on profile 2 (2027-01-01):
+Initial Bluetooth chord observations on Hub profile 3 (device ID 2, 2027-01-01):
 
 | Press order | Observed button masks (hex) | Result |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ Initial Bluetooth chord observations on profile 2 (2027-01-01):
 | M3, M0 | 40 → 20 (expected 60) | FAIL |
 | M0, M7 | 20 → A0 → 80 → 00 | PASS |
 
-The M0/M3 failures suggest a conflict in both press orders, assuming both switches were physically held. M0/M7 demonstrates simultaneous assertion of two undocumented bits. The cause and extent of the conflict are not established. The subsequent complete run of the revised verifier (2027-01-01, profile 2, direct Bluetooth) tested all 28 distinct pairs with the lower M-number pressed first and released first. It recorded 26 passes and two final failures, with two retries. The M0+M7 first attempt produced an unexpected 0xA0 when releasing M7 (expected 0x00), then passed on retry; M5+M7 failed on both attempts.
+The M0/M3 failures suggest a conflict in both press orders, assuming both switches were physically held. M0/M7 demonstrates simultaneous assertion of two undocumented bits. The cause and extent of the conflict are not established. The subsequent complete run of the revised verifier (2027-01-01, Hub profile 3 / device ID 2, direct Bluetooth) tested all 28 distinct pairs with the lower M-number pressed first and released first. It recorded 26 passes and two final failures, with two retries. The M0+M7 first attempt produced an unexpected 0xA0 when releasing M7 (expected 0x00), then passed on retry; M5+M7 failed on both attempts.
 
 | Failed pair | First press | Expected combined mask | Next observed mask |
 | --- | --- | --- | --- |
