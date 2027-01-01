@@ -20,7 +20,7 @@ Connect via Bluetooth and run:
 sudo python3 em06-config.py verify
 ```
 
-Follow the prompts to press and release the specified physical buttons individually. If any test fails, record the expected and observed bitmasks (or whether there was no report). The complete mapping was verified on the development device; repeat on other hardware or firmware revisions.
+Follow the prompts to press and release the specified physical buttons individually. If any test fails, note the expected and observed bitmasks (or whether there was no report). Release all buttons and enter `r` to retry, or press Enter to accept the failure and proceed. The complete mapping was verified on the development device; repeat on other hardware or firmware revisions.
 
 ## 3. Multi-button and movement tests
 
@@ -30,7 +30,7 @@ After individual mapping is established, run the automated read-only pair verifi
 sudo python3 em06-config.py verify-chords
 ```
 
-This checks all 28 distinct pairs: hold the first, hold the second, release the first, release the second. Each pair must produce a sequence of one bit, two bits, one bit, zero. Run with `--both-orders` to additionally reverse the identities of the first and second button for each pair, or use `--pair M0 M7` to test one pair. On an unexpected transition or 10-second timeout, the command records the failed pair and skips its remaining steps. Release all buttons and press Enter to continue. The command drains queued release reports before the next pair so they do not contaminate the next test. A final summary lists all failed pairs, and the raw reports, step results, recovery reports and summary are saved as JSONL under `./logs/`. A completed suite returns status 1 if any pair failed.
+This checks all 28 distinct pairs: hold the first, hold the second, release the first, release the second. Each pair must produce a sequence of one bit, two bits, one bit, zero. Run with `--both-orders` to additionally reverse the identities of the first and second button for each pair, or use `--pair M0 M7` to test one pair. On an unexpected transition or 10-second timeout, the command records the failed attempt and skips its remaining steps. Release all buttons and enter `r` to restart that pair from its first press, or press Enter to accept the failure and proceed to the next pair. The command drains queued release reports before the next attempt. Every attempt, raw report, step result, recovery report and retry decision is saved as JSONL under `./logs/`. The final summary counts each pair once and reports retries, passes after retry and accepted failures. A completed suite returns status 1 if any pair remains failed.
 
 Initial Bluetooth chord observations on profile 2 (2027-01-01):
 
