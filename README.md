@@ -85,7 +85,7 @@ For a specific pair or both press orders:
 sudo python3 em06-config.py verify-chords --pair M0 M7 --both-orders
 ```
 
-A complete hardware run passed 26 of 28 distinct pairs (including M0+M7 after retry). M0+M3 and M5+M7 failed in both press orders: the second button is not reported while the first is physically held, but appears when the first is released. Other reverse press orders remain untested.
+A complete hardware run passed 26 of 28 distinct pairs (including M0+M7 after retry). M0+M3 and M5+M7 failed in both press orders: the second button is not reported while the first is physically held, but appears when the first is released. A controlled swap of M3 and M7's HID assignments reproduced both conflicts, in both press orders, while the other two diagnostic pairs passed. The limitation follows the physical switches rather than the HID assignments. Other reverse press orders remain untested.
 
 ## Diagnostic M3/M7 swap
 
