@@ -93,6 +93,21 @@ After the swap experiment, the operator restored defaults through Hub and assign
 
 Reapply the normal mapping with `sudo python3 em06-config.py setup` on Hub profile 3, then reconnect via Bluetooth and verify the individual mappings. Run `sudo python3 em06-config.py verify-chords --conflicts --both-orders` to repeat the eight targeted chord trials. If the same conflicts persist, the prior per-button assignments are less likely to explain the observed limitation. Testing chords while all eight keys emit B1 cannot distinguish simultaneously held switches using their HID masks.
 
+The operator reapplied the normal mapping and ran all eight targeted trials over Bluetooth (2027-01-01). The log recorded the normal expected mapping and exactly reproduced the previous outcomes, with no retries:
+
+| Press order | Report sequence (hex) | Result |
+| --- | --- | --- |
+| M0, M3 | 20 → 40 | FAIL |
+| M3, M0 | 40 → 20 | FAIL |
+| M0, M7 | 20 → A0 → 80 → 00 | PASS |
+| M7, M0 | 80 → A0 → 20 → 00 | PASS |
+| M3, M5 | 40 → 44 → 04 → 00 | PASS |
+| M5, M3 | 04 → 44 → 40 → 00 | PASS |
+| M5, M7 | 04 → 80 | FAIL |
+| M7, M5 | 80 → 04 | FAIL |
+
+The assignment-history control did not change the conflicts. Previous assignments in the eight observed records are therefore less likely to explain the limitation. The operator recalls that earlier firmware revisions had fixed actions for some keys, particularly M3. Legacy per-switch logic is a plausible hypothesis, not a demonstrated cause; neither the earlier firmware nor the electrical scanning implementation has been verified. A useful further diagnostic would be to repeat the conflicting pair tests with conventional, distinct HID button assignments and compare the behaviour on the USB/2.4 GHz and Bluetooth input transports.
+
 Additional manual experiments:
 
 - Test releasing the second button first (reverse release order without reversing press order).
