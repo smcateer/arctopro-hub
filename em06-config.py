@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Experimental ProtoArc EM06 configuration tool, using Linux hidraw.
+
+Only the eight candidate physical-button records are written. No firmware,
+pairing, DPI settings or macro storage is modified. Close ProtoArc Hub first.
+"""
+import argparse
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import select
+import sys
+import time
+
+USB_ID = "0003:0000260D:00001254"
+BT_ID = "0005:000025A7:0000FA67"
+# Exact vendor report collection from the observed USB descriptor.
+CONFIG_COLLECTION = bytes.fromhex("06 02 ff 09 02 a1 01 85 08")
+REPORT_ID = 8
+# M1/M7 address assignment in particular is provisional until physical verification.
+MAP = [
+    ("M0", "DPI",         0x68, 1),
+    ("M1", "Forward",     0x70, 2),
+    ("M2", "Back",        0x6c, 3),
+    ("M3", "Drag-scroll", 0x80, 4),
+    ("M4", "Right",       0x64, 5),
+    ("M5", "Middle",      0x8c, 6),
+    ("M6", "Left",        0x60, 7),
+    ("M7", "Side",        0x74, 8),
+]
+SLOTS = {a for _, _, a, _ in MAP}
+
+class ProtocolError(RuntimeError):
+    pass
+
+def find_devices(hid_id, configuration=False):
+    found = []
+    for p in sorted(Path("/sys/class/hidraw").glob("hidraw*")):
+        try:
+            u = (p / "device/uevent").read_text()
+            if f"HID_ID={hid_id}" not in u.splitlines():
+                continue
+            if configuration and CONFIG_COLLECTION not in (
+                    p / "device/report_descriptor").read_bytes():
+                continue
+            found.append(Path("/dev") / p.name)
+        except OSError:
+            continue
+    return found
+
+def unique_device(hid_id, configuration=False):
+    found = find_devices(hid_id, configuration)
+    if not found:
+        raise ProtocolError(
+            "EM06 USB configuration interface not found. Connect via USB-C "
+            "or its 2.4 GHz receiver." if configuration else
+            "Bluetooth EM06 not found. Connect it directly to Ubuntu via Bluetooth.")
+    if len(found) != 1:
+        raise ProtocolError(f"Multiple matching devices: {found}. Disconnect extras.")
+    return found[0]
+
+def packet(op, address=0, length=0, data=b""):
+    if not (0 <= address < 2**24 and 0 <= length <= 10):
+        raise ValueError("Invalid address or length")
+    if len(data) > 10 or (data and len(data) != length):
+        raise ValueError("Invalid payload length")
+    p = bytearray(16)
+    p[0] = op
+    p[1:4] = address.to_bytes(3, "big")
+    p[4] = length
+    p[5:5+len(data)] = data
+    p[15] = (0x4d - sum(p)) & 0xff
+    return bytes([REPORT_ID]) + p
+
+def assignment(button):
+    if not 1 <= button <= 8:
+        raise ValueError("Mouse button must be 1–8")
+    r = bytes([1, 1 << (button - 1), 0])
+    return r + bytes([(0x55 - sum(r)) & 0xff])
+
+def valid_record(record):
+    return len(record) == 4 and sum(record) % 256 == 0x55
+
+class HidTransport:
+    def __init__(self, dev, debug=False):
+        self.dev = dev
+        self.debug = debug
+        self.fd = os.open(dev, os.O_RDWR | os.O_NONBLOCK)
+    def close(self):
+        os.close(self.fd)
+    def request(self, op, addr=0, length=0, data=b"",
+                reply_length=None, timeout=1.5):
+        expected = length if reply_length is None else reply_length
+        payload = packet(op, addr, length, data)
+        # Drop stale queued traffic; bounded so continuous mouse movement can't hang us.
+        for _ in range(128):
+            try:
+                os.read(self.fd, 256)
+            except BlockingIOError:
+                break
+        if self.debug:
+            print("TX", payload.hex(" "), file=sys.stderr)
+        n = os.write(self.fd, payload)
+        if n != len(payload):
+            raise ProtocolError(f"Short HID write: {n}/{len(payload)}")
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.fd], [], [], remaining)[0]:
+                raise TimeoutError(f"No response to 0x{op:02x} at 0x{addr:04x}")
+            try:
+                raw = os.read(self.fd, 256)
+            except BlockingIOError:
+                continue
+            if not raw:
+                raise ProtocolError("Device disconnected")
+            if len(raw) != 17 or raw[0] != REPORT_ID:
+                continue
+            if self.debug:
+                print("RX", raw.hex(" "), file=sys.stderr)
+            b = raw[1:]
+            if sum(b) % 256 != 0x4d:
+                continue
+            if (b[0] == op and int.from_bytes(b[1:4], "big") == addr
+                    and b[4] == expected):
+                return b[5:5+expected]
+
+class EM06:
+    def __init__(self, transport):
+        self.t = transport
+    def query(self, *args, **kwargs):
+        # Read-only commands may be retried; writes are handled separately.
+        for attempt in range(3):
+            try:
+                return self.t.request(*args, **kwargs)
+            except TimeoutError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.15)
+    def online(self):
+        r = self.query(3, reply_length=1)
+        if r != b"\x01":
+            raise ProtocolError(f"EM06 is not reporting online (status {r.hex()}).")
+    def profile(self):
+        r = self.query(0x0e, reply_length=1)
+        if len(r) != 1 or r[0] not in (0, 1, 2, 3, 4):
+            raise ProtocolError(f"Unrecognised active profile: {r.hex()}")
+        return r[0]
+    def activate_profile(self, target):
+        if target not in (1, 2, 3, 4):
+            raise ProtocolError("Choose profile 1–4")
+        for attempt in range(3):
+            self.online()
+            if self.profile() == target:
+                return
+            try:
+                ack = self.t.request(0x0f, 0, 1, bytes([target]))
+                if ack != bytes([target]):
+                    raise ProtocolError(f"Unexpected profile selection echo: {ack.hex()}")
+            except TimeoutError:
+                print("Profile selection echo missing; checking active profile",
+                      file=sys.stderr)
+            if self.profile() == target:
+                return
+            if attempt < 2:
+                time.sleep(0.2)
+        raise ProtocolError(f"Could not confirm profile {target} activation")
+
+    def read_table(self):
+        return b"".join(self.query(8, a, min(10, 256-a))
+                        for a in range(0, 256, 10))
+    def read_slot(self, addr):
+        # Read the same 10-byte blocks used by Hub, even if a slot spans blocks.
+        start = (addr // 10) * 10
+        data = self.query(8, start, 10)
+        off = addr - start
+        if off + 4 > 10:
+            data += self.query(8, start + 10, 10)
+        r = data[off:off+4]
+        if not valid_record(r):
+            raise ProtocolError(f"Invalid record checksum at 0x{addr:04x}: {r.hex(' ')}")
+        return r
+    def write_slot(self, addr, record, profile):
+        if addr not in SLOTS or not valid_record(record):
+            raise ProtocolError("Refusing write outside allowlisted slots or bad checksum")
+        for attempt in range(3):
+            self.online()
+            if self.profile() != profile:
+                raise ProtocolError("Active profile changed; stopping before further writes")
+            before = self.read_slot(addr)
+            if before == record:
+                return
+            # Hub does an online query immediately before configuration writes.
+            self.online()
+            try:
+                ack = self.t.request(7, addr, 4, record)
+                if ack != record:
+                    raise ProtocolError(f"Unexpected write echo at 0x{addr:04x}")
+            except TimeoutError:
+                # An absent echo does not prove a write failed. Read back first.
+                print(f"Write echo missing at 0x{addr:04x}; checking readback",
+                      file=sys.stderr)
+            if self.profile() != profile:
+                raise ProtocolError("Active profile changed during write; stopping")
+            after = self.read_slot(addr)
+            if after == record:
+                return
+            if after != before:
+                raise ProtocolError(f"Unexpected changed record at 0x{addr:04x}: {after.hex(' ')}")
+            if attempt == 2:
+                raise ProtocolError(f"Write not confirmed at 0x{addr:04x}")
+            time.sleep(0.2)
+
+def table_records(table):
+    if len(table) != 256:
+        raise ProtocolError("Incomplete profile table")
+    records = {a: table[a:a+4] for a in SLOTS}
+    for a, r in records.items():
+        if not valid_record(r):
+            raise ProtocolError(f"Invalid configuration record at 0x{a:04x}: {r.hex(' ')}")
+    return records
+
+def describe(r):
+    if r[0] == 1 and r[2] == 0 and r[1] and r[1] & (r[1]-1) == 0:
+        return f"mouse button {r[1].bit_length()}"
+    return {0: "disabled", 1: "mouse mask", 2: "DPI",
+            5: "shortcut/media", 6: "macro", 8: "special/drag"}.get(
+                r[0], f"type 0x{r[0]:02x}")
+
+def snapshot(e):
+    e.online()
+    p = e.profile()
+    table = e.read_table()
+    if e.profile() != p:
+        raise ProtocolError("Active profile changed during read; retry")
+    return p, table, table_records(table)
+
+def print_map(records, desired=None):
+    print("Physical mapping (inferred; verify after setup)")
+    print("Key  Physical       Address  Current record  Current action        Target")
+    for key, name, a, b in MAP:
+        r = records[a]
+        target = f"B{desired[a][1].bit_length()}" if desired and a in desired else "-"
+        print(f"{key:4} {name:14} 0x{a:04x}   {r.hex(' '):14}  {describe(r):20}  {target}")
+    print()
+
+def user_ownership(fd_or_path):
+    if os.geteuid() == 0 and "SUDO_UID" in os.environ and "SUDO_GID" in os.environ:
+        uid, gid = int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"])
+        if isinstance(fd_or_path, int):
+            os.fchown(fd_or_path, uid, gid)
+        else:
+            os.chown(fd_or_path, uid, gid)
+
+def save_backup(profile, table, records):
+    folder = Path("logs")
+    try:
+        folder.mkdir(mode=0o700)
+    except FileExistsError:
+        if not folder.is_dir():
+            raise ProtocolError(f"{folder} exists but is not a directory")
+    else:
+        user_ownership(folder)
+    stamp = dt.datetime.now().strftime("%Y%m%d%H%M%S-%f")
+    path = folder / f"{stamp}-em06-profile-{profile}.json"
+    payload = {
+        "format": "em06-config-v1", "usb_id": USB_ID, "profile": profile,
+        "table_0000_00ff": table.hex(),
+        "records": {f"0x{a:04x}": r.hex() for a, r in sorted(records.items())},
+    }
+    with path.open("x", encoding="utf-8") as out:
+        os.fchmod(out.fileno(), 0o600)
+        user_ownership(out.fileno())
+        json.dump(payload, out, indent=2)
+        out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
+    print(f"Backup saved: {path}")
+    return path
+
+def load_backup(path, profile):
+    with open(path, encoding="utf-8") as f:
+        b = json.load(f)
+    if (b.get("format") != "em06-config-v1" or b.get("usb_id") != USB_ID
+            or b.get("profile") != profile):
+        raise ProtocolError("Backup format/device/profile differs from current device")
+    records = {int(a, 16): bytes.fromhex(r) for a, r in b["records"].items()}
+    if set(records) != SLOTS or not all(valid_record(r) for r in records.values()):
+        raise ProtocolError("Backup has missing, unexpected or invalid records")
+    table = bytes.fromhex(b["table_0000_00ff"])
+    if table_records(table) != records:
+        raise ProtocolError("Backup records disagree with saved table")
+    return records
+
+def confirm(prompt):
+    return input(prompt + " [y/N] ").strip().lower() in {"y", "yes"}
+
+def choose_profile(active):
+    while True:
+        label = f" [{active}]" if active in (1, 2, 3, 4) else ""
+        reply = input(f"Which onboard profile should be activated (1–4)?{label} ").strip()
+        if not reply and active in (1, 2, 3, 4):
+            return active
+        if reply in ("1", "2", "3", "4"):
+            return int(reply)
+        print("Enter 1, 2, 3 or 4; Ctrl+C cancels.")
+
+def apply(e, records, profile):
+    # Keep normal left/right controls until last, and don't rewrite unchanged records.
+    ordered = [a for _, _, a, _ in MAP if a not in (0x60, 0x64)] + [0x64, 0x60]
+    for a in ordered:
+        e.write_slot(a, records[a], profile)
+        print(f"0x{a:04x}: verified {records[a].hex(' ')}", flush=True)
+
+def verify():
+    dev = unique_device(BT_ID)
+    print(f"Bluetooth raw report reader: {dev}")
+    print("For each key, press/release it once without holding any other button.")
+    print("If no mouse report arrives within 10 seconds, the test fails.")
+    fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+    passed = True
+    try:
+        for key, name, _, button in MAP:
+            for _ in range(128):
+                if not select.select([fd], [], [], 0)[0]:
+                    break
+                if not os.read(fd, 64):
+                    raise ProtocolError("Bluetooth device disconnected")
+            expected = 1 << (button - 1)
+            print(f"Press/release {key} ({name}): expect {expected:08b}", flush=True)
+            deadline = time.monotonic() + 10
+            seen_press = False
+            unexpected = False
+            actual = None
+            ok = False
+            while time.monotonic() < deadline:
+                if not select.select([fd], [], [], max(0, deadline-time.monotonic()))[0]:
+                    break
+                raw = os.read(fd, 64)
+                if not raw:
+                    raise ProtocolError("Bluetooth device disconnected")
+                if len(raw) != 8 or raw[0] != 1:
+                    continue
+                state = raw[1]
+                if state:
+                    actual = state
+                    seen_press = True
+                    unexpected |= state != expected
+                    print(f"  {state:08b}  {raw.hex(' ')}", flush=True)
+                elif seen_press:
+                    print(f"  {state:08b}  {raw.hex(' ')}", flush=True)
+                    ok = actual == expected and not unexpected
+                    break
+            passed &= ok
+            print("  PASS" if ok else f"  FAIL (observed {actual!r})", flush=True)
+        print("All eight physical mappings verified." if passed else
+              "Some physical mappings differ or could not be verified.")
+        return 0 if passed else 1
+    finally:
+        os.close(fd)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--debug", action="store_true", help="print raw configuration packets")
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("inspect", help="read and display active profile without writing")
+    sub.add_parser("setup", help="back up assignment table and configure eight independent buttons")
+    restore = sub.add_parser("restore", help="restore eight records from a previous setup backup")
+    restore.add_argument("backup", type=Path)
+    sub.add_parser("verify", help="test all eight physical buttons over Bluetooth (read-only)")
+    args = ap.parse_args()
+    if args.command == "verify":
+        return verify()
+    dev = unique_device(USB_ID, configuration=True)
+    print(f"USB configuration interface: {dev}")
+    t = HidTransport(dev, debug=args.debug)
+    try:
+        e = EM06(t)
+        e.online()
+        active = e.profile()
+        print(f"Current active profile: {active}")
+        target = active
+        if args.command == "setup":
+            target = choose_profile(active)
+        elif args.command == "restore":
+            with args.backup.open(encoding="utf-8") as f:
+                backup_info = json.load(f)
+            target = backup_info.get("profile")
+            if target not in (1, 2, 3, 4):
+                raise ProtocolError("Invalid profile in backup")
+            # Validate the backup before switching profiles.
+            load_backup(args.backup, target)
+            if target != active and not confirm(f"Activate profile {target} for restoration?"):
+                print("Cancelled; no configuration written.")
+                return 0
+        if target != active:
+            e.activate_profile(target)
+        profile, table, current = snapshot(e)
+        if profile != target:
+            raise ProtocolError("Unexpected active profile; no assignments written")
+        print(f"Active profile identifier: {profile}")
+        if args.command == "inspect":
+            print_map(current)
+            return 0
+        if args.command == "setup":
+            desired = {a: assignment(b) for _, _, a, b in MAP}
+            print_map(current, desired)
+            print("M1/M7 addresses are provisional. This changes the active profile only.")
+            print("Normal left/right actions move to M0/M1; keep a spare pointer available.")
+        else:
+            desired = load_backup(args.backup, profile)
+            print_map(current)
+            print(f"Restore records from {args.backup}")
+        if current == desired:
+            print("Already configured as requested; no writes.")
+            return 0
+        if not confirm("Proceed?"):
+            print("Cancelled; no configuration written.")
+            return 0
+        backup = save_backup(profile, table, current)
+        try:
+            apply(e, desired, profile)
+        except (Exception, KeyboardInterrupt):
+            print(f"Stopped. Some assignments may have changed. Recovery: "
+                  f"sudo python3 em06-config.py restore {backup}", file=sys.stderr)
+            raise
+        print("All eight configuration records verified by readback.")
+        print("Switch to Bluetooth and run: sudo python3 em06-config.py verify")
+        return 0
+    finally:
+        t.close()
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, KeyError, EOFError, ProtocolError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

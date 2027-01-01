@@ -1,0 +1,149 @@
+"""Hardware-independent tests using a simulated configuration transport."""
+import contextlib
+import importlib.util
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location(
+    "em06", Path(__file__).resolve().parents[1] / "em06-config.py"
+)
+em06 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(em06)
+
+
+class FakeTransport:
+    def __init__(self):
+        self.profile_id = 2
+        self.tables = {p: bytearray(256) for p in range(1, 5)}
+        for table in self.tables.values():
+            for addr in em06.SLOTS:
+                table[addr:addr + 4] = bytes.fromhex("00 00 00 55")
+        self.writes = []
+        self.drop_next_write_echo = False
+        self.ignore_next_write = False
+
+    def request(self, op, addr=0, length=0, data=b"", reply_length=None, **kwargs):
+        if op == 3:
+            return b"\x01"
+        if op == 0x0E:
+            return bytes([self.profile_id])
+        if op == 0x0F:
+            self.profile_id = data[0]
+            return data
+        table = self.tables[self.profile_id]
+        if op == 8:
+            return bytes(table[addr:addr + length])
+        if op == 7:
+            self.writes.append((self.profile_id, addr, data))
+            if self.ignore_next_write:
+                self.ignore_next_write = False
+                raise TimeoutError("mock ignored write")
+            table[addr:addr + length] = data
+            if self.drop_next_write_echo:
+                self.drop_next_write_echo = False
+                raise TimeoutError("mock dropped write echo")
+            return data
+        raise AssertionError(f"unexpected command {op:#x}")
+
+
+@contextlib.contextmanager
+def temporary_cwd():
+    original = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.chdir(tmp)
+            yield
+        finally:
+            os.chdir(original)
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_known_wire_packets(self):
+        self.assertEqual(
+            em06.packet(7, 0x68, 4, em06.assignment(6)).hex(" "),
+            "08 07 00 00 68 04 01 20 00 34 00 00 00 00 00 00 85",
+        )
+        self.assertEqual(
+            em06.packet(3).hex(" "),
+            "08 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4a",
+        )
+        self.assertEqual(
+            em06.packet(0x0F, 0, 1, b"\x02").hex(" "),
+            "08 0f 00 00 00 01 02 00 00 00 00 00 00 00 00 00 3b",
+        )
+
+    def test_all_button_records(self):
+        expected = ["01 01 00 53", "01 02 00 52", "01 04 00 50",
+                    "01 08 00 4c", "01 10 00 44", "01 20 00 34",
+                    "01 40 00 14", "01 80 00 d4"]
+        self.assertEqual([em06.assignment(n).hex(" ") for n in range(1, 9)], expected)
+        for n in range(1, 9):
+            self.assertTrue(em06.valid_record(em06.assignment(n)))
+        with self.assertRaises(ValueError):
+            em06.assignment(9)
+
+    def test_mapping(self):
+        self.assertEqual([(key, button) for key, _, _, button in em06.MAP],
+                         [(f"M{i}", i + 1) for i in range(8)])
+        self.assertEqual(len(em06.SLOTS), 8)
+
+    def test_profile_prompt(self):
+        with patch("builtins.input", return_value="3"):
+            self.assertEqual(em06.choose_profile(2), 3)
+        with patch("builtins.input", return_value=""):
+            self.assertEqual(em06.choose_profile(3), 3)
+
+    def test_backup_setup_restore_and_profile_isolation(self):
+        transport = FakeTransport()
+        device = em06.EM06(transport)
+        old_profile_2 = bytes(transport.tables[2])
+        device.activate_profile(3)
+        self.assertEqual(device.profile(), 3)
+        profile, table, records = em06.snapshot(device)
+        desired = {a: em06.assignment(b) for _, _, a, b in em06.MAP}
+        with temporary_cwd():
+            backup = em06.save_backup(profile, table, records)
+            em06.apply(device, desired, profile)
+            self.assertEqual(em06.snapshot(device)[2], desired)
+            self.assertTrue(all(p == 3 for p, _, _ in transport.writes))
+            self.assertEqual(bytes(transport.tables[2]), old_profile_2)
+            self.assertEqual(em06.load_backup(backup, profile), records)
+            with self.assertRaises(em06.ProtocolError):
+                em06.load_backup(backup, 2)
+            em06.apply(device, records, profile)
+            self.assertEqual(em06.snapshot(device)[2], records)
+            self.assertEqual(bytes(transport.tables[2]), old_profile_2)
+
+    def test_missing_ack_uses_readback(self):
+        transport = FakeTransport()
+        transport.drop_next_write_echo = True
+        device = em06.EM06(transport)
+        device.write_slot(0x68, em06.assignment(6), 2)
+        self.assertEqual(device.read_slot(0x68), em06.assignment(6))
+        self.assertEqual(len(transport.writes), 1)
+
+    def test_failed_write_is_retried_after_unchanged_readback(self):
+        transport = FakeTransport()
+        transport.ignore_next_write = True
+        device = em06.EM06(transport)
+        device.write_slot(0x68, em06.assignment(6), 2)
+        self.assertEqual(device.read_slot(0x68), em06.assignment(6))
+        self.assertEqual(len(transport.writes), 2)
+
+    def test_refuse_outside_allowlist_invalid_record_and_wrong_profile(self):
+        transport = FakeTransport()
+        device = em06.EM06(transport)
+        with self.assertRaises(em06.ProtocolError):
+            device.write_slot(0x78, em06.assignment(6), 2)
+        with self.assertRaises(em06.ProtocolError):
+            device.write_slot(0x68, b"\x01\x20\x00\x00", 2)
+        with self.assertRaises(em06.ProtocolError):
+            device.write_slot(0x68, em06.assignment(6), 3)
+        self.assertEqual(transport.writes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

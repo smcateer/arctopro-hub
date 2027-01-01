@@ -1,0 +1,132 @@
+# EM06 configuration protocol
+
+## Discovery
+
+The vendor web Hub exchanges WebHID output and input reports, using report ID 8 and a 16-byte payload on vendor-defined usage page `0xFF02`. A passive browser logger recorded 755 outgoing and 506 incoming reports while assignments and profiles were changed. All 1,261 packets met the checksum rule below.
+
+Observed USB configuration interface: `260D:1254`. Observed Bluetooth interface: `25A7:FA67`. The configuration interface is distinct from the ordinary mouse and keyboard collections. Configuration was tested via the browser's USB connection; input transmission was verified separately using Bluetooth.
+
+## Packet layout
+
+The layout inferred from the capture:
+
+| Byte(s) | Meaning |
+| --- | --- |
+| 0 | Command |
+| 1–3 | Address, big-endian |
+| 4 | Length |
+| 5–14 | Data (up to ten bytes), padded with zeroes for ordinary writes |
+| 15 | Checksum |
+
+For each complete payload:
+
+```text
+sum(payload) mod 256 = 0x4D
+```
+
+Therefore the last byte is `(0x4D - sum(first 15 bytes)) & 0xFF`.
+
+Linux hidraw prepends the report ID (`08`) to the 16-byte payload. It is not included in that checksum. WebHID passes report ID 8 separately. See the [Linux hidraw documentation](https://docs.kernel.org/hid/hidraw.html).
+
+### Commands used
+
+| Command | Observed behaviour |
+| --- | --- |
+| `03` | Status; byte 5 was 1 when the device was online, 0 when disconnected. |
+| `07` | Write a record or data block; a successful response normally echoes the request. |
+| `08` | Read a data block; response contains the requested address, length and data. |
+| `0E` | Read active profile identifier. |
+| `0F` | Select profile; length 1, selected profile byte as data. |
+
+Other commands were visible during Hub polling and initialization but are not needed here. Their purpose is not established by this capture.
+
+Hub reads the profile table in blocks of ten bytes (six bytes in the last block of the `0x0000–0x00FF` range). A profile switch was followed by reading the same address range with different contents, consistent with the addresses being relative to the active profile.
+
+Example: assign HID button 6 at address `0x0068`:
+
+```text
+07 00 00 68 04 01 20 00 34 00 00 00 00 00 00 85
+```
+
+This exact assignment was written through the browser and successfully read back. The leading `08` is added only when sending via hidraw.
+
+## Button assignment records
+
+The primary assignment table contains four-byte records. In the capture, records at addresses `0x0060–0x008F` were populated with assignment information, including nonphysical or special functions. The tool writes only the eight candidate physical button addresses listed in the README.
+
+The four-byte record checksum is independently calculated:
+
+```text
+sum(record) mod 256 = 0x55
+```
+
+| Action | Four-byte record | Status |
+| --- | --- | --- |
+| Disabled | `00 00 00 55` | Observed in Hub |
+| Left / B1 | `01 01 00 53` | Observed in Hub |
+| Right / B2 | `01 02 00 52` | Observed in Hub |
+| Middle / B3 | `01 04 00 50` | Observed in Hub |
+| Back / B4 | `01 08 00 4C` | Observed in Hub |
+| Forward / B5 | `01 10 00 44` | Observed in Hub |
+| B6 | `01 20 00 34` | Written and transmitted over Bluetooth |
+| B7 | `01 40 00 14` | Written and transmitted over Bluetooth |
+| B8 | `01 80 00 D4` | Written and transmitted over Bluetooth |
+
+The second byte of a mouse assignment is a one-bit mask. The third byte was zero for all observed standard button assignments and remains zero for the experiments. The meaning of that byte has not been established.
+
+Other observed action types:
+
+| First byte | Interpretation |
+| --- | --- |
+| `00` | Disabled |
+| `01` | Mouse button mask |
+| `02` | DPI functions |
+| `05` | Keyboard shortcut or consumer/media action, using a separate sequence record |
+| `06` | Recorded macro, using separate storage |
+| `08` | Special drag-related action (tentative interpretation) |
+
+The trace also suggests that the separate shortcut sequence encodes modifier, keyboard and consumer press/release events with opcodes `80/40`, `81/41` and `82/42` respectively. This is not implemented in the CLI.
+
+## Why buttons 6–8 work
+
+Both observed USB and Bluetooth mouse descriptors contain this portion of the mouse input report:
+
+```text
+05 09 19 01 29 05 15 00 25 01
+95 05 75 01 81 02 95 01 75 03 81 01
+```
+
+Decoded:
+
+- Button usage page, usages 1–5.
+- Five one-bit data fields.
+- Three constant padding bits.
+
+Thus the HID descriptor advertises only five buttons, but the first mouse data byte is eight bits wide. The firmware does not clear the upper three bits when configured with corresponding mouse masks.
+
+The individual experimental assignments were applied to the same physical button, one at a time. The raw Bluetooth report (report ID 1, eight bytes including ID) showed:
+
+```text
+B6 press     01 20 00 00 00 00 00 00
+B6 release   01 00 00 00 00 00 00 00
+
+B7 press     01 40 00 00 00 00 00 00
+B7 release   01 00 00 00 00 00 00 00
+
+B8 press     01 80 00 00 00 00 00 00
+B8 release   01 00 00 00 00 00 00 00
+```
+
+The capture contained three B6 press/release cycles and two each for B7 and B8. No firmware flashing or descriptor modification was involved.
+
+The mouse report also carries two 16-bit relative coordinates, an eight-bit wheel and an eight-bit horizontal scroll field. Its ordinary button byte is therefore at offset 0 in the report payload (offset 1 when the raw capture includes report ID).
+
+A standard HID parser may ignore the upper three bits because they are declared constant. A receiver such as the Kyria dongle that reads the raw report can instead treat the whole byte as button state. This should be done only for the known EM06 mouse report format, rather than by overriding padding semantics globally.
+
+## Unverified details
+
+- The complete M0–M7 physical-address mapping and simultaneous holds have not yet been experimentally confirmed.
+- Support for upper button bits through wired USB and the proprietary 2.4 GHz radio link has not been established.
+- How the manufacturer internally stores or represents button state is not known.
+- The Linux hidraw write path is implemented from the browser protocol but has not yet been hardware-tested.
+- Profile identifiers 1 and 2 were observed during capture; 1–4 are offered by the tool based on the advertised onboard profile count. Actual activation is verified before writing.

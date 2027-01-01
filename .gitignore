@@ -1,0 +1,8 @@
+logs/
+*.jsonl
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+em06-raw*.txt
+em06-descriptor.txt
