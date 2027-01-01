@@ -146,6 +146,23 @@ On 2027-01-01 the CLI configured its eight standard assignment records in active
 
 This verifies the full physical mapping and the native USB configuration transport on the tested device, not just the browser probe. The profile was already active, so this run did not exercise native profile switching.
 
+## Hub default restoration
+
+After the eight-button and swap experiments, the operator restored defaults in ProtoArc Hub on the development device (2027-01-01). A subsequent read-only CLI inspection reported Hub profile 3, raw device ID 2, confirming the corrected display numbering. The eight records read back as follows:
+
+| Physical position | Address | Record | Decoded action |
+| --- | --- | --- | --- |
+| M0 | 0x0068 | `01 04 00 50` | B3 (middle) |
+| M1 | 0x0070 | `01 10 00 44` | B5 (forward) |
+| M2 | 0x006C | `01 08 00 4C` | B4 (back) |
+| M3 | 0x0080 | `08 05 00 48` | Special drag-related action |
+| M4 | 0x0064 | `01 02 00 52` | B2 (right) |
+| M5 | 0x008C | `00 00 00 55` | Disabled |
+| M6 | 0x0060 | `01 01 00 53` | B1 (left) |
+| M7 | 0x0074 | `02 01 00 52` | DPI |
+
+The conventional names used for physical positions in the CLI are shorthand, not a claim about factory-default assignments. These records establish what Hub's restore-defaults operation produced on the tested profile, not the default contents of every profile or a verification of every restored action over Bluetooth. No firmware flash was required.
+
 ## Unverified details
 
 - Individual buttons and pairwise holds have been tested; see testing.md for the two physical-switch rollover conflicts and controlled swap results. Movement under held buttons and higher-order chords remain unverified.
