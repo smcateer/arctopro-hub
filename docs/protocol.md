@@ -161,7 +161,9 @@ After the eight-button and swap experiments, the operator restored defaults in P
 | M6 | 0x0060 | `01 01 00 53` | B1 (left) |
 | M7 | 0x0074 | `02 01 00 52` | DPI |
 
-The conventional names used for physical positions in the CLI are shorthand, not a claim about factory-default assignments. These records establish what Hub's restore-defaults operation produced on the tested profile, not the default contents of every profile or a verification of every restored action over Bluetooth. No firmware flash was required.
+The unmarked switches are identified only by their M0–M7 identifiers; the decoded action column describes the actual assignment records, not physical markings. These records establish what Hub's restore-defaults operation produced on the tested profile, not the default contents of every profile or a verification of every restored action over Bluetooth. No firmware flash was required.
+
+The operator subsequently assigned left click (B1) to all eight keys through Hub. The read-only CLI inspection showed the same four-byte record, `01 01 00 53`, at all eight addresses on Hub profile 3 (device ID 2). This is the starting state for the assignment-history control described in testing.md.
 
 ## Unverified details
 
