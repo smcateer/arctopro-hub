@@ -40,6 +40,12 @@ Linux hidraw prepends the report ID (`08`) to the 16-byte payload. It is not inc
 
 Other commands were visible during Hub polling and initialization but are not needed here. Their purpose is not established by this capture.
 
+### Profile numbering
+
+The initial capture contains a read of command 0E returning payload `02`, and successful profile selection requests using raw identifiers 01 and 02. On the development device the operator subsequently verified that CLI raw ID 2 corresponds to Hub's displayed profile 3. This supports a zero-based wire identifier convention (0–3) for the four Hub profiles (1–4); the endpoint profiles have not independently been checked on hardware.
+
+The CLI now uses raw IDs for protocol commands, profile-isolation checks and restore operations, translating only at the user-interface boundary. Its v2 backup format contains both `profile_id` (raw) and `profile` (Hub number). The v1 backup format stored raw identifiers in `profile`, so restoring a legacy backup must not subtract one from that field.
+
 Hub reads the profile table in blocks of ten bytes (six bytes in the last block of the `0x0000–0x00FF` range). A profile switch was followed by reading the same address range with different contents, consistent with the addresses being relative to the active profile.
 
 Example: assign HID button 6 at address `0x0068`:
@@ -125,7 +131,7 @@ A standard HID parser may ignore the upper three bits because they are declared 
 
 ## End-to-end native configuration test
 
-On 2027-01-01 the CLI configured its eight standard assignment records in active profile 2 using the USB hidraw interface. All eight were verified by readback. The device was then connected directly via Bluetooth and the individual input verifier passed every physical button:
+On 2027-01-01 the CLI configured its eight standard assignment records in active Hub profile 3 (device ID 2, originally displayed as profile 2 by the CLI) using the USB hidraw interface. All eight were verified by readback. The device was then connected directly via Bluetooth and the individual input verifier passed every physical button:
 
 | Physical position | Press mask | Release mask |
 | --- | --- | --- |
@@ -142,8 +148,8 @@ This verifies the full physical mapping and the native USB configuration transpo
 
 ## Unverified details
 
-- Simultaneous holds and movement while buttons are held have not yet been experimentally confirmed.
+- Individual buttons and pairwise holds have been tested; see testing.md for the two physical-switch rollover conflicts and controlled swap results. Movement under held buttons and higher-order chords remain unverified.
 - Support for upper button bits through wired USB and the proprietary 2.4 GHz radio link has not been established.
 - How the manufacturer internally stores or represents button state is not known.
 - The Linux hidraw write path and all eight USB configuration records have been hardware-tested. Native profile switching and restoration have been tested in the simulator, not yet on the device.
-- Profile identifiers 1 and 2 were observed during capture; 1–4 are offered by the tool based on the advertised onboard profile count. Actual activation is verified before writing.
+- Raw profile identifiers 1 and 2 were observed during capture; the operator identified raw 2 as Hub profile 3. The CLI assumes zero-based wire IDs 0–3 for Hub labels 1–4; the endpoint IDs and native activation require hardware verification. Actual activation is verified before writing.
