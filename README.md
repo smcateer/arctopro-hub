@@ -38,9 +38,9 @@ Then configure a spare profile:
 sudo python3 em06-config.py setup
 ```
 
-The script asks which onboard profile (1–4) to activate, using the active profile as the default. It verifies the selected profile, reads its assignment table and displays the proposed changes. After confirmation, it saves a backup under `./logs/` and writes only the eight candidate physical-button records. Every write is verified by reading it back. Other profiles, macro storage and firmware are not changed.
+The script asks which Hub profile (1–4) to activate, using the active profile as the default. It displays both the one-based Hub label and the zero-based device ID. It verifies the selected profile, reads its assignment table and displays the proposed changes. After confirmation, it saves a backup under `./logs/` and writes only the eight candidate physical-button records. Every write is verified by reading it back. Other profiles, macro storage and firmware are not changed.
 
-The eight-button mapping was verified on profile 2 of the development device. The script does not hardcode a profile.
+The eight-button mapping was verified on Hub profile 3 (device ID 2) of the development device. Earlier versions incorrectly displayed the raw device ID as the profile number. The script does not hardcode a profile.
 
 ## Button numbering
 
@@ -97,7 +97,7 @@ With the normal eight-button mapping already configured, connect via USB as for 
 sudo python3 em06-config.py setup --swap-m3-m7
 ```
 
-Select the same profile used for the baseline test (profile 2 on the development device). Review and confirm. The command refuses an unrecognised starting mapping, saves a backup, and changes only M3 (B7 to B8) and M7 (B8 to B7).
+Select the same profile used for the baseline test (Hub profile 3 (device ID 2) on the development device). Review and confirm. The command refuses an unrecognised starting mapping, saves a backup, and changes only M3 (B7 to B8) and M7 (B8 to B7).
 
 Switch to direct Bluetooth and run:
 
@@ -112,7 +112,7 @@ Reconnect via USB and rerun ordinary `setup` on the same profile to return to th
 
 ## Restore
 
-Each setup or restoration that makes changes saves the selected profile's 256-byte configuration table and the eight affected records under `./logs/`. Backup files are owned by the invoking user when running under `sudo`.
+Each setup or restoration that makes changes saves the selected profile's 256-byte configuration table and the eight affected records under `./logs/`. Backup files are owned by the invoking user when running under `sudo`. New backups record both the Hub profile number and raw device ID. Legacy v1 backups retain the raw identifier in the `profile` field; for example, a legacy backup named `em06-profile-2.json` refers to Hub profile 3. The restore command handles both formats without shifting legacy identifiers.
 
 Reconnect the USB configuration interface and run:
 
