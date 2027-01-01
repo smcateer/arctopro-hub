@@ -30,9 +30,21 @@ After individual mapping is established, run the automated read-only pair verifi
 sudo python3 em06-config.py verify-chords
 ```
 
-This checks all 28 distinct pairs: hold the first, hold the second, release the first, release the second. Each pair must produce a sequence of one bit, two bits, one bit, zero. Run with `--both-orders` to additionally reverse the identities of the first and second button for each pair, or use `--pair M0 M7` to test one pair. The command stops at the first unexpected transition or timeout and saves raw mouse reports and step results as JSONL under `./logs/`.
+This checks all 28 distinct pairs: hold the first, hold the second, release the first, release the second. Each pair must produce a sequence of one bit, two bits, one bit, zero. Run with `--both-orders` to additionally reverse the identities of the first and second button for each pair, or use `--pair M0 M7` to test one pair. On an unexpected transition or 10-second timeout, the command records the failed pair and skips its remaining steps. Release all buttons and press Enter to continue. The command drains queued release reports before the next pair so they do not contaminate the next test. A final summary lists all failed pairs, and the raw reports, step results, recovery reports and summary are saved as JSONL under `./logs/`. A completed suite returns status 1 if any pair failed.
 
-The new automated chord verifier is not yet hardware-tested. Additional manual experiments:
+Initial Bluetooth chord observations on profile 2 (2027-01-01):
+
+| Press order | Observed button masks (hex) | Result |
+| --- | --- | --- |
+| M0, M1 | 20 → 30 → 10 → 00 | PASS |
+| M0, M2 | 20 → 28 → 08 → 00 | PASS |
+| M0, M3 | 20 → 40 (expected 60) | FAIL |
+| M3, M0 | 40 → 20 (expected 60) | FAIL |
+| M0, M7 | 20 → A0 → 80 → 00 | PASS |
+
+The M0/M3 failures suggest a conflict in both press orders, assuming both switches were physically held. M0/M7 demonstrates simultaneous assertion of two undocumented bits. The cause and extent of the conflict are not established. Full pair coverage and the revised verifier's recovery procedure still need hardware testing.
+
+Additional manual experiments:
 
 - Test releasing the second button first (reverse release order without reversing press order).
 - Hold buttons 6–8 individually and roll the ball. Confirm that the button state remains asserted during movement.
